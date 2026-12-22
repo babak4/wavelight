@@ -272,24 +272,28 @@ private func noise(_ random: inout SeededRandom) -> Float {
 }
 
 /// A sawtooth between -1 and 1 that starts `phase` of the way through its cycle.
-private func sawtooth(_ frequency: Double, count: Int, phase: Double = 0) -> [Float] {
+func sawtooth(_ frequency: Double, count: Int, phase: Double = 0) -> [Float] {
     let step = frequency / rate
     let cycles = vDSP.ramp(withInitialValue: phase, increment: step, count: count)
     var fraction = [Double](repeating: 0, count: count)
     vDSP_vfracD(cycles, 1, &fraction, 1, vDSP_Length(count))
     var wave = vDSP.doubleToFloat(vDSP.add(-1, vDSP.multiply(2, fraction)))
 
-    // Round off the sample either side of each drop (PolyBLEP), or it would alias into false pitches.
-    var drop = (1 - phase) / step
-    while drop < Double(count) {
-        let after = Int(drop.rounded(.up))
-        if after < count {
-            let past = Float(Double(after) - drop)
-            wave[after] -= 2 * past - past * past - 1
-        }
-        if after > 0 {
-            let short = Float(Double(after - 1) - drop)
-            wave[after - 1] -= short * short + 2 * short + 1
+    // Round off the sample either side of each drop (PolyBLEP), or it would alias into false pitches. Only
+    // the samples around each expected drop are visited, but the correction reads the same fraction as the
+    // wave, so the two always agree on which side of the drop a sample is. Needs a period over 4 samples.
+    var drop = -phase / step
+    while drop < Double(count + 1) {
+        let near = Int(drop.rounded(.down))
+        for index in max(near - 1, 0)..<max(min(near + 3, count), 0) {
+            let t = fraction[index]
+            if t < step {
+                let past = Float(t / step)
+                wave[index] -= 2 * past - past * past - 1
+            } else if t > 1 - step {
+                let short = Float((t - 1) / step)
+                wave[index] -= short * short + 2 * short + 1
+            }
         }
         drop += 1 / step
     }

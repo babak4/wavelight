@@ -1,7 +1,7 @@
 import AVFoundation
 import Testing
 import WaveCore
-import WaveTestSupport
+@testable import WaveTestSupport
 
 private let rate = 48_000.0
 
@@ -37,6 +37,14 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
         #expect(result.found == 1)
         #expect(result.missed == 2)
         #expect(result.extra == 2)
+    }
+
+    @Test(arguments: [110.0, 220, 440, 880])
+    func sawtoothStaysWithinFullScale(frequency: Double) {
+        for phase in [0, 0.5] {
+            let wave = sawtooth(frequency, count: Int(rate), phase: phase)
+            #expect(wave.allSatisfy { abs($0) <= 1 })
+        }
     }
 
     @Test func songsAreRepeatable() {
@@ -116,6 +124,25 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
             for pitch in pad.pitches {
                 let played = power(of: pitch, in: song.samples, span)
                 #expect(played > 10 * power(of: pitch + 1.5, in: song.samples, span))
+            }
+        }
+    }
+
+    @Test func notesAndEchoesSoundTheirPitchAtTheirTime() {
+        let sequence = TestSong.sequence(), bass = TestSong.kickOverBass(withKick: false)
+        let window = 0.14
+
+        for (song, notes) in [(sequence, sequence.truth.notes), (bass, bass.truth.notes), (bass, bass.echoes)] {
+            for note in notes.prefix(16) {
+                let span = note.time..<note.time + window
+                let played = power(of: note.pitch, in: song.samples, span)
+                for neighbour in [note.pitch - 2, note.pitch + 2] {
+                    #expect(played > 4 * power(of: neighbour, in: song.samples, span))
+                }
+                if note.time >= window {
+                    let before = note.time - window..<note.time
+                    #expect(played > 2 * power(of: note.pitch, in: song.samples, before))
+                }
             }
         }
     }
