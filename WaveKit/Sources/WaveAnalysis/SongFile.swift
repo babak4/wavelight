@@ -15,7 +15,7 @@ public enum SongError: Error, Equatable {
 }
 
 /// The rate every song is delivered at, whatever it was recorded at.
-private let outputRate = 48_000.0
+let outputRate = 48_000.0
 
 /// A finished song on disk, read a piece at a time so that it never sits in memory whole.
 public struct SongFile: Sendable {
