@@ -1,0 +1,191 @@
+import Accelerate
+import Foundation
+import WaveCore
+
+/// Finds the bass drums, and the other hits: unpitched sounds above 1.5 kHz. Takes 48 kHz mono samples.
+/// Times are those of the onsets, counted from the first sample. Strengths are 0...1, against the strongest
+/// of their kind in these samples.
+func detectHits(_ samples: [Float]) -> (kicks: [HitEvent], hits: [HitEvent]) {
+    let whole = spectrogram(samples, window: 2048)
+    return (kicks(in: samples, whole), highHits(in: split(whole).percussive))
+}
+
+// MARK: - Rises
+
+/// A sudden rise in the level of a band of frequencies.
+private struct Rise {
+    /// The frame at which the level climbs fastest, which is where the sound begins.
+    let frame: Int
+    /// How far the level climbs.
+    let size: Float
+}
+
+/// The sudden rises among `bins` that stand out: at least `floor`, and not far short of the biggest.
+private func rises(in s: Spectrogram, bins: Range<Int>, floor: Float) -> [Rise] {
+    let levels = s.frames.map { sqrt(vDSP.sumOfSquares($0[bins])) }
+    // The song counts as silent beyond its ends.
+    func level(_ frame: Int) -> Float { levels.indices.contains(frame) ? levels[frame] : 0 }
+    let climbs = levels.indices.map { level($0 + 1) - level($0 - 1) }
+
+    let found = levels.indices.compactMap { frame -> Rise? in
+        // The fastest climb within 80 ms either way; of equal ones, the first.
+        let climb = climbs[frame]
+        guard climb > 0,
+              climbs[max(frame - 8, 0)..<frame].allSatisfy({ $0 < climb }),
+              climbs[frame..<min(frame + 9, climbs.count)].allSatisfy({ $0 <= climb })
+        else { return nil }
+        let before = (frame - 6..<frame).map(level).min() ?? 0
+        let peak = (frame...frame + 6).map(level).max()!
+        // Two low notes that beat against each other swell again and again, no louder than the last time.
+        let recent = (frame - 11..<frame - 3).map(level).max()!
+        // A small swell on top of a loud sound is not sudden.
+        return peak - before >= max(floor, before / 4) && peak > recent * 1.05
+            ? Rise(frame: frame, size: peak - before) : nil
+    }
+
+    // The third biggest, so that one freak bang cannot silence everything else.
+    let biggest = found.map(\.size).sorted(by: >).prefix(3).last ?? 0
+    return found.filter { $0.size >= biggest * 0.15 }
+}
+
+// MARK: - Bass drums
+
+/// The quietest low sound that can be a kick, as an amplitude: -40 dB.
+private let lowFloor: Float = 0.01
+/// The highest frequency a kick can have fallen to.
+private let highestKickFrequency = 125.0
+
+private func kicks(in samples: [Float], _ s: Spectrogram) -> [HitEvent] {
+    // Bins 1...5 are 23-117 Hz.
+    let candidates = rises(in: s, bins: 1..<6, floor: lowFloor)
+    guard !candidates.isEmpty else { return [] }
+    let low = LowSound(samples)
+    let found = candidates.filter { low.isKick(at: Double($0.frame) * s.hop) }
+
+    let sizes = found.map(\.size).sorted()
+    guard !sizes.isEmpty else { return [] }
+    let strongest = sizes[(sizes.count - 1) * 9 / 10]
+    return found.map { HitEvent(time: Double($0.frame) * s.hop, strength: min($0.size / strongest, 1)) }
+}
+
+/// The bottom of the song, at 2000 samples a second, and the pitch of what starts in it.
+private struct LowSound {
+    private static let step = 24
+    private static let rate = outputRate / Double(step)
+    /// Samples each pitch is measured over: 40 ms.
+    private static let window = 80
+    private static let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
+                                          count: window, isHalfWindow: false)
+    /// Quarter semitones from 30 to 200 Hz.
+    private static let frequencies = (0...131).map { 30 * pow(2, Double($0) / 48) }
+    private static let waves = frequencies.map { frequency -> (cosine: [Float], sine: [Float]) in
+        let angles = (0..<window).map { Float(2 * .pi * frequency * Double($0) / rate) }
+        return (vForce.cos(angles), vForce.sin(angles))
+    }
+
+    private let samples: [Float]
+
+    init(_ song: [Float]) {
+        // A windowed sinc that passes what is below 250 Hz. It is symmetrical and centred on the sample
+        // it makes, so nothing is delayed.
+        let reach = 240
+        var filter = (-reach...reach).map { offset -> Float in
+            let x = 2 * 250 / outputRate * Double(offset)
+            let sinc = offset == 0 ? 1 : sin(.pi * x) / (.pi * x)
+            return Float(sinc * (0.5 + 0.5 * cos(.pi * Double(offset) / Double(reach + 1))))
+        }
+        filter = vDSP.divide(filter, vDSP.sum(filter))
+        let silence = [Float](repeating: 0, count: reach)
+        samples = vDSP.downsample(silence + song + silence, decimationFactor: Self.step, filter: filter)
+    }
+
+    /// The amplitude at each of `frequencies` over the window that starts at sample `first`.
+    private func spectrum(from first: Int) -> [Float] {
+        var piece = (first..<first + Self.window).map { samples.indices.contains($0) ? samples[$0] : 0 }
+        // Take away any offset, weighted as the window will weigh it, so that it does not pass for a low tone.
+        piece = vDSP.add(-vDSP.dot(piece, Self.hann) / vDSP.sum(Self.hann), piece)
+        vDSP.multiply(piece, Self.hann, result: &piece)
+        let scale = 2 / vDSP.sum(Self.hann)
+        return Self.waves.map { scale * hypot(vDSP.dot(piece, $0.cosine), vDSP.dot(piece, $0.sine)) }
+    }
+
+    /// Whether what starts at `time` falls in pitch as a kick does, or never settles on one as a note does.
+    func isKick(at time: Double) -> Bool {
+        let onset = Int((time * Self.rate).rounded())
+        // What was already sounding is taken away, so that the pitch is that of the new sound. It is measured
+        // up to 10 ms before the onset, and may be dying away: by how much it lost over the 40 ms before that.
+        let measured = onset - Self.window - 20
+        let already = spectrum(from: measured)
+        let earlier = spectrum(from: measured - Self.window)
+        let remains = min(vDSP.sum(already) / max(vDSP.sum(earlier), 1e-9), 1)
+
+        /// The strongest low frequency of what is new in the window at `start`, in semitones above 30 Hz.
+        func pitch(from start: Int) -> (pitch: Double, level: Float) {
+            let left = powf(remains, Float(start - measured) / Float(Self.window))
+            let new = vDSP.subtract(spectrum(from: start), vDSP.multiply(left, already))
+            let (index, level) = vDSP.indexOfMaximum(new)
+            return (Double(index) / 4, level)
+        }
+
+        // Every 10 ms for 0.2 s, as far as the samples go.
+        let heard = stride(from: onset, through: onset + 400, by: 20)
+            .prefix { $0 + Self.window <= samples.count }
+            .map(pitch)
+        // It takes windows 0 and 40 ms after the onset to hear a fall.
+        guard heard.count > 4 else { return false }
+        let later = heard[4]
+        // Only the first few, or the next note would count.
+        let loudest = heard.prefix(5).map(\.level).max()!
+        let settled = 30 * pow(2, later.pitch / 12)
+        guard loudest >= lowFloor, settled <= highestKickFrequency, later.pitch > 0 else { return false }
+
+        let audible = max(lowFloor / 4, loudest * 0.03)
+        // The onset may be placed a little late, after the steepest part of a quick fall, so look just
+        // before it too.
+        let before = pitch(from: onset - 20)
+        let began = before.level >= audible ? max(before.pitch, heard[0].pitch) : heard[0].pitch
+        if later.level >= audible, began - later.pitch > 2 { return true }
+        // Too close to the end to tell whether it holds its pitch.
+        guard heard.count > 10 else { return false }
+        return !holdsAPitch(heard.map { $0.level >= audible ? $0.pitch : nil })
+    }
+
+    /// Whether the pitch stays put, to a semitone either way, for 100 ms: seven windows in a row.
+    private func holdsAPitch(_ pitches: [Double?]) -> Bool {
+        (0...pitches.count - 7).contains { start in
+            let run = pitches[start..<start + 7].compactMap { $0 }
+            return run.count == 7 && run.max()! - run.min()! <= 2
+        }
+    }
+}
+
+// MARK: - Other hits
+
+/// The quietest hit, as the level of everything above 1.5 kHz.
+private let highFloor: Float = 0.015
+
+private func highHits(in percussive: Spectrogram) -> [HitEvent] {
+    // Bin 64 is 1.5 kHz.
+    let bins = 64..<percussive.window / 2 + 1
+    let found = rises(in: percussive, bins: bins, floor: highFloor).filter {
+        // Two frames on, the window holds as much of the new sound as it will before that starts to die.
+        flatness(of: percussive.frames[min($0.frame + 2, percussive.frames.count - 1)][bins]) > 0.4
+    }
+    let sizes = found.map(\.size).sorted()
+    guard !sizes.isEmpty else { return [] }
+    let strongest = sizes[(sizes.count - 1) * 9 / 10]
+    return found.map { HitEvent(time: Double($0.frame) * percussive.hop, strength: min($0.size / strongest, 1)) }
+}
+
+/// How evenly the energy is spread between neighbouring frequencies, 0...1. Noise is about 0.6, and the
+/// separate overtones of a pitched sound are near 0. It is judged over 750 Hz at a time, so that a sound
+/// being brighter or duller overall makes no difference.
+private func flatness(of magnitudes: ArraySlice<Float>) -> Float {
+    var geometric: Float = 0, arithmetic: Float = 0
+    for start in stride(from: magnitudes.startIndex, to: magnitudes.endIndex, by: 32) {
+        let power = magnitudes[start..<min(start + 32, magnitudes.endIndex)].map { $0 * $0 + 1e-12 }
+        arithmetic += vDSP.mean(power)
+        geometric += exp(vDSP.mean(vForce.log(power)))
+    }
+    return arithmetic > 0 ? geometric / arithmetic : 0
+}
