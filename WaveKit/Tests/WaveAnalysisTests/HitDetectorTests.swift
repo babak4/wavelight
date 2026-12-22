@@ -65,13 +65,14 @@ private func kicks(from: Double, to: Double, sweep: Double, decay: Double, over 
     #expect(found.kicks.isEmpty)
 }
 
-/// Six bass notes, half a second apart, taking their pitches from `line` in turn. `partials` are the
+/// Six bass notes, `spacing` apart, taking their pitches from `line` in turn. `partials` are the
 /// strengths of the harmonics. They are added to `background`, which sets how long the song is.
 private func bass(_ line: [Double], partials: [Double] = [0.4], length: Double = 0.35, attack: Double = 0.005,
-                  release: Double = 0.02, over background: [Float] = [Float](repeating: 0, count: 48_000 * 4)) -> [Float] {
+                  release: Double = 0.02, from start: Double = 0.5, spacing: Double = 0.5037,
+                  over background: [Float] = [Float](repeating: 0, count: 48_000 * 4)) -> [Float] {
     var samples = background
     for number in 0..<6 {
-        let first = Int((0.5 + 0.5037 * Double(number)) * 48_000)
+        let first = Int((start + spacing * Double(number)) * 48_000)
         for index in 0..<Int(length * 48_000) {
             let time = Double(index) / 48_000
             var wave = 0.0
@@ -114,6 +115,24 @@ func bassOverOtherSoundMakesNoKicks(frequency: Double) {
     let pads = Array(TestSong.padsOnly().samples.prefix(48_000 * 4))
     for background in [tone, pads] {
         #expect(detectKicks(bass([frequency], partials: saw, over: background)).isEmpty)
+    }
+}
+
+/// The same note again while it is still dying away.
+@Test func repeatedOverlappingNotesMakeNoKicks() {
+    let song = bass([55], partials: saw, length: 0.7, release: 0.2, spacing: 0.5)
+    #expect(detectKicks(song).isEmpty)
+}
+
+/// A bass note on every off-beat, ending 34 ms before the next kick.
+@Test(arguments: [(120.0, 42.0, 0.09, 0.32), (100, 50, 0.05, 0.3)])
+func findsKicksBetweenBassNotes(from: Double, to: Double, sweep: Double, decay: Double) {
+    let song = kicks(from: from, to: to, sweep: sweep, decay: decay)
+    for line in [[55], [41.2, 55, 49, 61.7]] {
+        let mix = bass(line, partials: saw, length: 0.22, from: 0.75, over: song.samples)
+        let found = match(detectKicks(mix).map(\.time), song.times, within: 0.03)
+        #expect(found.missed == 0, "line: \(line)")
+        #expect(found.extra == 0, "line: \(line)")
     }
 }
 

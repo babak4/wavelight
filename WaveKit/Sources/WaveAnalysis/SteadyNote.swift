@@ -1,27 +1,41 @@
 import Accelerate
 import Foundation
 
+/// A tone that was already sounding, and the amplitude it cannot go beyond.
+struct SoundingTone {
+    let frequency: Double
+    let level: Float
+}
+
 /// Whether a steady note explains what is new in a low sound. `before` is what sounded just before it
 /// began, `start` its first 100 ms, and `later` some way in, when a kick has finished sweeping.
 ///
-/// The note is found in `later` and then fitted to `start`, along with the tones already sounding in
-/// `before`. A note that begins is explained by this. A kick is not, as its first cycles are higher than
-/// where it ends up.
+/// The note is found in `later` and then fitted to `start`: first on its own, and failing that along with
+/// the tones that were still sounding at the end of `before`. A note that begins is explained by this. A
+/// kick is not, as its first cycles are higher than where it ends up.
 func steadyNoteExplains(_ start: [Float], before: [Float], later: [Float], using tones: ToneFit,
                         quietest: Float) -> Bool {
-    let energy = vDSP.meanSquare(start)
-    let energyBefore = vDSP.meanSquare(before)
-    let old = energyBefore > 0.05 * energy
-        ? tones.strongest(in: before, atMost: 6, worth: 0.01 * energyBefore) : []
-    // What was there before may die away but not grow: the less there was of a tone, the dearer it is to
-    // use it.
-    let slight = 0.005 * (2 * energy).squareRoot()
-    let cost = tones.fit(before, old).amplitudes.map { pow(slight / ($0 + 1e-6), 2) }
-    let note = tones.note(in: later, beside: old, cost: cost, keeping: quietest * quietest / 400)
+    func explains(beside old: [SoundingTone]) -> Bool {
+        let note = tones.note(in: later, beside: old, keeping: quietest * quietest / 400)
+        let unexplained = vDSP.meanSquare(tones.left(of: start, fitting: [], beside: old))
+        let left = vDSP.meanSquare(tones.left(of: start, fitting: note, beside: old))
+        return left <= quietest * quietest / 2 || left <= 0.16 * unexplained
+    }
 
-    let unexplained = vDSP.meanSquare(tones.fit(start, old, cost: cost).left)
-    let left = vDSP.meanSquare(tones.fit(start, old + note, cost: cost).left)
-    return left <= quietest * quietest / 2 || left <= 0.15 * unexplained
+    // On its own the note explains one that comes out of silence, and the same note struck again.
+    if explains(beside: []) { return true }
+
+    let energyBefore = vDSP.meanSquare(before)
+    guard energyBefore > 0.05 * vDSP.meanSquare(start) else { return false }
+    // A tone is no louder than it was over all of `before`, nor than over its last 20 ms. One that had
+    // stopped by then must not be there to take up the sweep of a kick.
+    let found = tones.strongest(in: before, atMost: 6, worth: 0.01 * energyBefore)
+    let over = tones.fit(before, found).amplitudes
+    let lately = tones.fit(Array(before.suffix(40)), found).amplitudes
+    let old = found.indices
+        .map { SoundingTone(frequency: found[$0], level: min(over[$0], lately[$0])) }
+        .filter { $0.level > 0.003 }
+    return !old.isEmpty && explains(beside: old)
 }
 
 /// Least-squares fitting of tones to a short stretch of sound. Each tone may swell or fade along it.
@@ -49,9 +63,8 @@ final class ToneFit {
         return (c * c + s * s) * 2 / Float(signal.count) / Float(signal.count)
     }
 
-    /// What is left of `signal` after the best fit of a constant and these tones, and the amplitude of each
-    /// tone at the end of it. `cost` holds back the first tones, one figure for each.
-    func fit(_ signal: [Float], _ frequencies: [Double], cost: [Float] = []) -> (left: [Float], amplitudes: [Float]) {
+    /// A constant and four shapes for each tone, and the weights of them that fit `signal` best.
+    private func solve(_ signal: [Float], _ frequencies: [Double]) -> (shapes: [[Float]], weights: [Double]) {
         let count = signal.count
         let ramp = (0..<count).map { Float($0) / Float(count - 1) * 2 - 1 }
         var shapes = [[Float](repeating: 1, count: count)]
@@ -68,9 +81,6 @@ final class ToneFit {
             for column in 0...row { matrix[row * size + column] = Double(vDSP.dot(shapes[row], shapes[column])) }
             // A slight ridge, so that tones very close together cannot cancel each other out.
             matrix[row * size + row] += 0.001 * Double(count)
-            if row > 0, (row - 1) / 4 < cost.count {
-                matrix[row * size + row] += Double(cost[(row - 1) / 4]) * Double(count)
-            }
         }
         for row in 0..<size {
             for column in 0...row {
@@ -88,15 +98,49 @@ final class ToneFit {
             weights[row] /= matrix[row * size + row]
         }
 
-        var left = signal
-        for (shape, weight) in zip(shapes, weights) {
-            left = vDSP.subtract(left, vDSP.multiply(Float(weight), shape))
+        return (shapes, weights)
+    }
+
+    private func subtract(_ shapes: [[Float]], _ weights: [Double], from signal: [Float]) -> [Float] {
+        zip(shapes, weights).reduce(signal) { vDSP.subtract($0, vDSP.multiply(Float($1.1), $1.0)) }
+    }
+
+    /// The amplitude of the tone numbered `tone` at the start of the signal (`end` -1) or at its end (1).
+    private func amplitude(_ weights: [Double], tone: Int, end: Double) -> Float {
+        let first = 1 + tone * 4
+        return Float(hypot(weights[first] + end * weights[first + 2], weights[first + 1] + end * weights[first + 3]))
+    }
+
+    /// What is left of `signal` after the best fit of a constant and these tones, and the amplitude of each
+    /// tone at the end of it.
+    func fit(_ signal: [Float], _ frequencies: [Double]) -> (left: [Float], amplitudes: [Float]) {
+        let (shapes, weights) = solve(signal, frequencies)
+        return (subtract(shapes, weights, from: signal),
+                frequencies.indices.map { amplitude(weights, tone: $0, end: 1) })
+    }
+
+    /// What is left of `signal` after the best fit of a constant, tones at `frequencies`, and the tones
+    /// already sounding, none of which may be louder than its level.
+    func left(of signal: [Float], fitting frequencies: [Double], beside old: [SoundingTone]) -> [Float] {
+        var signal = signal
+        var old = old
+        while true {
+            let (shapes, weights) = solve(signal, old.map(\.frequency) + frequencies)
+            // A tone that would have to be louder than it can be is held at its level, and the rest
+            // fitted again.
+            var held: [Int] = []
+            for (tone, sounding) in old.enumerated() {
+                let loudest = max(amplitude(weights, tone: tone, end: -1), amplitude(weights, tone: tone, end: 1))
+                if loudest > sounding.level * 1.05 {
+                    let its = (1 + tone * 4)..<(5 + tone * 4)
+                    let scale = Double(sounding.level / loudest)
+                    signal = subtract(Array(shapes[its]), weights[its].map { $0 * scale }, from: signal)
+                    held.append(tone)
+                }
+            }
+            if held.isEmpty { return subtract(shapes, weights, from: signal) }
+            for tone in held.reversed() { old.remove(at: tone) }
         }
-        let amplitudes = frequencies.indices.map { tone -> Float in
-            let w = weights[(1 + tone * 4)..<(5 + tone * 4)].map { $0 }
-            return Float(hypot(w[0] + w[2], w[1] + w[3]))
-        }
-        return (left, amplitudes)
     }
 
     /// The frequencies of up to `atMost` steady tones in `signal`, each taking at least `worth` of energy,
@@ -119,9 +163,9 @@ final class ToneFit {
     }
 
     /// The harmonics, up to 260 Hz, of the steady note at 28-150 Hz that best explains what `signal` holds
-    /// besides the known tones. Harmonics of less than `floor` energy are left out.
-    func note(in signal: [Float], beside known: [Double], cost: [Float], keeping floor: Float) -> [Double] {
-        let left = fit(signal, known, cost: cost).left
+    /// besides the tones already sounding. Harmonics of less than `floor` energy are left out.
+    func note(in signal: [Float], beside old: [SoundingTone], keeping floor: Float) -> [Double] {
+        let left = self.left(of: signal, fitting: [], beside: old)
         func harmonics(_ f: Double) -> [Double] { (1...8).map { Double($0) * f }.filter { $0 <= 260 } }
 
         // First a quick look at what there is at each note's harmonics. 28-150 Hz in eighths of a semitone.
@@ -134,7 +178,7 @@ final class ToneFit {
         // Then a fit of each of the best few, and of its multiples and half.
         picks += picks.flatMap { [$0 * 2, $0 * 3, $0 / 2] }.filter { (28...150).contains($0) }
         func got(_ f: Double) -> Float {
-            vDSP.sumOfSquares(left) - vDSP.sumOfSquares(fit(signal, known + harmonics(f)).left)
+            vDSP.sumOfSquares(left) - vDSP.sumOfSquares(self.left(of: signal, fitting: harmonics(f), beside: old))
         }
         let fits = picks.map { (f: $0, got: got($0)) }
         guard let most = fits.map(\.got).max(), most > 0 else { return [] }

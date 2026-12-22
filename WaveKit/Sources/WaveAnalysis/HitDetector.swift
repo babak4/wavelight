@@ -119,10 +119,10 @@ private struct LowSound {
 
     /// Whether what begins at `onset` is a steady note. So it is taken to be if the song ends too soon to tell.
     private func isNote(from onset: Int) -> Bool {
-        // It is looked for 50-140 ms after the onset, and then in the first 100 ms, against the 150 ms
-        // that ended 10 ms before.
+        // It is looked for 50-140 ms after the onset, and then in the 100 ms from 5 ms after it, against
+        // the 150 ms that ended 10 ms before.
         guard onset + 280 <= samples.count else { return true }
-        return steadyNoteExplains(piece(onset + 16, 200), before: piece(onset - 320, 300),
+        return steadyNoteExplains(piece(onset + 10, 200), before: piece(onset - 320, 300),
                                   later: piece(onset + 100, 180), using: tones, quietest: lowFloor)
     }
 
@@ -196,7 +196,7 @@ private struct LowSound {
     private func fallsCycleByCycle(from onset: Int) -> Bool {
         let peak = loudest(onset..<onset + 120)
         // Where two sounds together cross zero says nothing about the pitch of either.
-        guard peak >= lowFloor, loudest(onset - 120..<onset - 40) < 0.1 * peak,
+        guard peak >= lowFloor, loudest(onset - 120..<onset - 40) < 0.08 * peak,
               let first = (onset - 40..<onset + 40).first(where: { abs(sample($0)) > 0.1 * peak })
         else { return false }
 
