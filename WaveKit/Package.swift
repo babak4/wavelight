@@ -14,5 +14,7 @@ let package = Package(
         .target(name: "WaveAnalysis", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveAnalysisTests", dependencies: ["WaveAnalysis"],
                     resources: [.copy("Fixtures")]),
+        .target(name: "WaveTestSupport", dependencies: ["WaveCore"]),
+        .testTarget(name: "WaveTestSupportTests", dependencies: ["WaveTestSupport"]),
     ]
 )
