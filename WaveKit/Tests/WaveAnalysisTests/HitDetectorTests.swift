@@ -9,12 +9,12 @@ private func score(_ found: [HitEvent], _ truth: [HitEvent]) -> Match {
     match(found.map(\.time), truth.map(\.time), within: 0.03)
 }
 
-/// A kick every half second: a sine that glides from one frequency to another and dies away, over a
+/// Kicks half a second apart: a sine that glides from one frequency to another and dies away, over a
 /// bass tone that never stops if one is asked for. Every other kick is played at `soft` times the level.
 private func kicks(from: Double, to: Double, sweep: Double, decay: Double, over bass: Double = 0,
                    soft: Double = 1) -> (samples: [Float], times: [Double]) {
-    var samples = (0..<48_000 * 9).map { Float(bass * sin(2 * .pi * 55 * Double($0) / 48_000)) }
-    let times = (0..<14).map { 0.5 + 0.5037 * Double($0) }
+    let times = (0..<6).map { 0.5 + 0.5037 * Double($0) }
+    var samples = (0..<48_000 * 5).map { Float(bass * sin(2 * .pi * 55 * Double($0) / 48_000)) }
     for (number, start) in times.enumerated() {
         var cycles = 0.0
         let first = Int((start * 48_000).rounded())
@@ -37,7 +37,7 @@ private func kicks(from: Double, to: Double, sweep: Double, decay: Double, over 
 
 @Test func ratesKicksAgainstTheStrongest() {
     let song = kicks(from: 120, to: 42, sweep: 0.09, decay: 0.32, soft: 0.5)
-    let found = detectHits(song.samples).kicks
+    let found = detectKicks(song.samples)
     #expect(found.count == song.times.count)
     for (number, kick) in found.enumerated() {
         #expect(abs(kick.strength - (number % 2 == 0 ? 1 : 0.5)) < 0.1, "kick at \(kick.time)")
@@ -48,9 +48,13 @@ private func kicks(from: Double, to: Double, sweep: Double, decay: Double, over 
     #expect(detectHits(TestSong.kickOverBass(withKick: false).samples).kicks.isEmpty)
 }
 
+/// Nor do their pitched sounds make hits of the other kind.
 @Test func noDrumsNoLightning() {
-    #expect(detectHits(TestSong.padsOnly().samples).kicks.isEmpty)
-    #expect(detectHits(TestSong.sequence().samples).kicks.isEmpty)
+    for song in [TestSong.padsOnly(), TestSong.sequence()] {
+        let found = detectHits(song.samples)
+        #expect(found.kicks.isEmpty)
+        #expect(found.hits.isEmpty)
+    }
 }
 
 @Test func findsHats() {
@@ -61,60 +65,65 @@ private func kicks(from: Double, to: Double, sweep: Double, decay: Double, over 
     #expect(found.kicks.isEmpty)
 }
 
-/// Fourteen notes of 0.35 s, a sine or the first eight harmonics of a sawtooth.
-private func notes(_ frequency: Double, saw: Bool, attack: Double) -> [Float] {
-    var samples = [Float](repeating: 0, count: 48_000 * 9)
-    for number in 0..<14 {
+/// Six bass notes, half a second apart, taking their pitches from `line` in turn. `partials` are the
+/// strengths of the harmonics. They are added to `background`, which sets how long the song is.
+private func bass(_ line: [Double], partials: [Double] = [0.4], length: Double = 0.35, attack: Double = 0.005,
+                  release: Double = 0.02, over background: [Float] = [Float](repeating: 0, count: 48_000 * 4)) -> [Float] {
+    var samples = background
+    for number in 0..<6 {
         let first = Int((0.5 + 0.5037 * Double(number)) * 48_000)
-        for index in 0..<17_000 {
+        for index in 0..<Int(length * 48_000) {
             let time = Double(index) / 48_000
-            let harmonics = saw ? 1...8 : 1...1
-            let wave = harmonics.reduce(0.0) { $0 + sin(2 * .pi * frequency * Double($1) * time) / Double($1) }
-            let level = min(time / attack, 1) * min((17_000.0 / 48_000 - time) / 0.02, 1)
-            samples[first + index] += Float(0.4 * (saw ? 0.6 : 1) * level * wave)
+            var wave = 0.0
+            for (harmonic, strength) in partials.enumerated() {
+                wave += strength * sin(2 * .pi * line[number % line.count] * Double(harmonic + 1) * time)
+            }
+            samples[first + index] += Float(min(time / attack, 1) * min((length - time) / release, 1) * wave)
         }
     }
     return samples
 }
 
+/// The first eight harmonics of a sawtooth.
+private let saw = (1...8).map { 0.24 / Double($0) }
+
 /// The bottom of this range is under two cycles long in 40 ms.
 @Test(arguments: [31.0, 33, 37, 41.2, 46.2, 49, 55])
 func lowNotesAreNotKicks(frequency: Double) {
-    for saw in [false, true] {
+    for partials in [[0.4], saw] {
         for attack in [0.003, 0.02] {
-            let found = detectHits(notes(frequency, saw: saw, attack: attack)).kicks
-            #expect(found.isEmpty, "saw: \(saw), attack: \(attack)")
+            let found = detectKicks(bass([frequency], partials: partials, attack: attack))
+            #expect(found.isEmpty, "partials: \(partials.count), attack: \(attack)")
         }
     }
 }
 
-/// Each note is still dying away, over 0.2 s, when the next begins.
-@Test(arguments: [[31.0, 41.2, 36.7, 46.2], [41.2, 55, 49, 61.7]])
-func overlappingLowSinesAreNotKicks(line: [Double]) {
-    var samples = [Float](repeating: 0, count: 48_000 * 9)
-    for number in 0..<16 {
-        let first = Int((0.3 + 0.5 * Double(number)) * 48_000)
-        for index in 0..<33_600 {
-            let time = Double(index) / 48_000
-            let level = 0.3 * min(time / 0.005, 1) * min((0.7 - time) / 0.2, 1)
-            samples[first + index] += Float(level * sin(2 * .pi * line[number % line.count] * time))
-        }
+/// Each note is still dying away when the next begins.
+@Test(arguments: [[0.3], saw, [0.15, 0.18]])
+func legatoBassMakesNoKicks(partials: [Double]) {
+    for line in [[32.7, 38.9, 43.65, 49], [41.2, 55, 36.7, 61.7]] {
+        let song = bass(line, partials: partials, length: 0.7, release: 0.2)
+        #expect(detectKicks(song).isEmpty, "line: \(line)")
     }
-    #expect(detectHits(samples).kicks.isEmpty)
+}
+
+/// With something else sounding there is no silence to begin from.
+@Test(arguments: [32.7, 38.9])
+func bassOverOtherSoundMakesNoKicks(frequency: Double) {
+    let tone = (0..<48_000 * 4).map { Float(0.05 * sin(2 * .pi * 220 * Double($0) / 48_000)) }
+    let pads = Array(TestSong.padsOnly().samples.prefix(48_000 * 4))
+    for background in [tone, pads] {
+        #expect(detectKicks(bass([frequency], partials: saw, over: background)).isEmpty)
+    }
 }
 
 /// Falls of 3.5 to 6 semitones, quickly and slowly.
 @Test(arguments: [(55.0, 45.0), (60, 48), (65, 49), (70, 50)], [0.02, 0.05, 0.08])
 func findsKicksThatFallOnlyALittle(pitches: (from: Double, to: Double), sweep: Double) {
     let song = kicks(from: pitches.from, to: pitches.to, sweep: sweep, decay: 0.4)
-    let found = match(detectHits(song.samples).kicks.map(\.time), song.times, within: 0.03)
+    let found = match(detectKicks(song.samples).map(\.time), song.times, within: 0.03)
     #expect(found.missed == 0)
     #expect(found.extra == 0)
-}
-
-@Test func pitchedSoundsMakeNoHits() {
-    #expect(detectHits(TestSong.sequence().samples).hits.isEmpty)
-    #expect(detectHits(TestSong.padsOnly().samples).hits.isEmpty)
 }
 
 @Test(arguments: [
@@ -124,7 +133,7 @@ func findsKicksThatFallOnlyALittle(pitches: (from: Double, to: Double), sweep: D
 ])
 func findsOtherSortsOfKick(from: Double, to: Double, sweep: Double, decay: Double) {
     let song = kicks(from: from, to: to, sweep: sweep, decay: decay)
-    let found = match(detectHits(song.samples).kicks.map(\.time), song.times, within: 0.03)
+    let found = match(detectKicks(song.samples).map(\.time), song.times, within: 0.03)
     #expect(found.missed == 0)
     #expect(found.extra == 0)
 }
@@ -132,7 +141,7 @@ func findsOtherSortsOfKick(from: Double, to: Double, sweep: Double, decay: Doubl
 /// The two low tones swell and fade ten times a second, which must not pass for more kicks.
 @Test func beatingAgainstABassToneMakesNoKicks() {
     let song = kicks(from: 90, to: 45, sweep: 0.05, decay: 1, over: 0.1)
-    let found = match(detectHits(song.samples).kicks.map(\.time), song.times, within: 0.03)
+    let found = match(detectKicks(song.samples).map(\.time), song.times, within: 0.03)
     #expect(found.missed == 0)
     #expect(found.extra == 0)
 }

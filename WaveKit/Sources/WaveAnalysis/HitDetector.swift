@@ -10,6 +10,11 @@ func detectHits(_ samples: [Float]) -> (kicks: [HitEvent], hits: [HitEvent]) {
     return (kicks(in: samples, whole), highHits(in: split(whole).percussive))
 }
 
+/// The bass drums alone, as `detectHits` finds them. Much quicker, as nothing has to be separated.
+func detectKicks(_ samples: [Float]) -> [HitEvent] {
+    kicks(in: samples, spectrogram(samples, window: 2048))
+}
+
 // MARK: - Rises
 
 /// A sudden rise in the level of a band of frequencies.
@@ -87,6 +92,7 @@ private struct LowSound {
     }
 
     private let samples: [Float]
+    private let tones = ToneFit(rate: Self.rate)
 
     init(_ song: [Float]) {
         // A windowed sinc that passes what is below 250 Hz. It is symmetrical and centred on the sample
@@ -102,6 +108,24 @@ private struct LowSound {
         samples = vDSP.downsample(silence + song + silence, decimationFactor: Self.step, filter: filter)
     }
 
+    func isKick(at time: Double) -> Bool {
+        let onset = Int((time * Self.rate).rounded())
+        // A sound out of near silence whose cycles can be seen to grow longer needs no more asking.
+        if fallsCycleByCycle(from: onset) { return true }
+        // Otherwise it must be more than a steady note beginning, and its pitch must be seen to fall, or
+        // not to hold at all.
+        return !isNote(from: onset) && fallsOrWanders(from: onset)
+    }
+
+    /// Whether what begins at `onset` is a steady note. So it is taken to be if the song ends too soon to tell.
+    private func isNote(from onset: Int) -> Bool {
+        // It is looked for 50-140 ms after the onset, and then in the first 100 ms, against the 150 ms
+        // that ended 10 ms before.
+        guard onset + 280 <= samples.count else { return true }
+        return steadyNoteExplains(piece(onset + 16, 200), before: piece(onset - 320, 300),
+                                  later: piece(onset + 100, 180), using: tones, quietest: lowFloor)
+    }
+
     /// The amplitude at each of `frequencies` over the window that starts at sample `first`.
     private func spectrum(from first: Int) -> [Float] {
         var piece = (first..<first + Self.window).map { samples.indices.contains($0) ? samples[$0] : 0 }
@@ -112,17 +136,10 @@ private struct LowSound {
         return Self.waves.map { scale * hypot(vDSP.dot(piece, $0.cosine), vDSP.dot(piece, $0.sine)) }
     }
 
-    /// Whether what starts at `time` falls in pitch as a kick does, or never settles on one as a note does.
-    func isKick(at time: Double) -> Bool {
-        let onset = Int((time * Self.rate).rounded())
-        // A low note on its own is over too few cycles in 40 ms for its spectrum to give a steady pitch,
-        // so first ask the waveform itself, which answers well when there is one sound to be heard.
-        if fallsCycleByCycle(from: onset) { return true }
-        if repeatsAsANote(from: onset) { return false }
-
-        // Otherwise there is probably something else sounding too. It is taken away, so that the pitch is
-        // that of the new sound. It is measured up to 10 ms before the onset, and may be dying away: by how
-        // much it lost over the 40 ms before that.
+    /// Whether the strongest low frequency of what is new falls, going by 40 ms windows, or never holds.
+    private func fallsOrWanders(from onset: Int) -> Bool {
+        // Whatever else is sounding is taken away, so that the pitch is that of the new sound. It is measured
+        // up to 10 ms before the onset, and may be dying away: by how much it lost over the 40 ms before that.
         let measured = onset - Self.window - 20
         let already = spectrum(from: measured)
         let earlier = spectrum(from: measured - Self.window)
@@ -159,8 +176,18 @@ private struct LowSound {
         return !holdsAPitch(heard.map { $0.level >= audible ? $0.pitch : nil })
     }
 
+    /// Whether the pitch stays put, to a semitone either way, for 100 ms: seven windows in a row.
+    private func holdsAPitch(_ pitches: [Double?]) -> Bool {
+        (0...pitches.count - 7).contains { start in
+            let run = pitches[start..<start + 7].compactMap { $0 }
+            return run.count == 7 && run.max()! - run.min()! <= 2
+        }
+    }
+
     /// The sample at `index`, the song being silent beyond its ends.
     private func sample(_ index: Int) -> Float { samples.indices.contains(index) ? samples[index] : 0 }
+
+    private func piece(_ first: Int, _ count: Int) -> [Float] { (first..<first + count).map(sample) }
 
     private func loudest(_ range: Range<Int>) -> Float { range.map { abs(sample($0)) }.max()! }
 
@@ -169,7 +196,7 @@ private struct LowSound {
     private func fallsCycleByCycle(from onset: Int) -> Bool {
         let peak = loudest(onset..<onset + 120)
         // Where two sounds together cross zero says nothing about the pitch of either.
-        guard peak >= lowFloor, loudest(onset - 120..<onset - 40) < 0.2 * peak,
+        guard peak >= lowFloor, loudest(onset - 120..<onset - 40) < 0.1 * peak,
               let first = (onset - 40..<onset + 40).first(where: { abs(sample($0)) > 0.1 * peak })
         else { return false }
 
@@ -201,59 +228,6 @@ private struct LowSound {
         // to be seen in the second too.
         return pitches[1] - settled > 2 && fallsSteadily(from: 1)
             || pitches[0] - settled > 2 && pitches[1] - settled > 0.5 && fallsSteadily(from: 0)
-    }
-
-    /// The period, in samples, of what sounds in the 40 ms from `start`: the shortest lag at which it
-    /// repeats nearly as well as at any, and how well it does, 1 being exactly. Nil if it does not repeat
-    /// at 26-250 Hz.
-    private func period(from start: Int) -> (lag: Double, likeness: Float)? {
-        let here = (start..<start + Self.window).map(sample)
-        let energy = vDSP.sumOfSquares(here)
-        let lags = 8...76
-        let scores = lags.map { lag -> Float in
-            let there = (start + lag..<start + lag + Self.window).map(sample)
-            let both = (energy * vDSP.sumOfSquares(there)).squareRoot()
-            return both > 0 ? vDSP.dot(here, there) / both : 0
-        }
-        let best = scores.max()!
-        // The shortest, so that two periods are not taken for one.
-        guard let i = (1..<scores.count - 1).first(where: {
-            scores[$0] > 0.97 * best && scores[$0] >= scores[$0 - 1] && scores[$0] >= scores[$0 + 1]
-        }) else { return nil }
-        let curve = scores[i - 1] - 2 * scores[i] + scores[i + 1]
-        let shift = curve < 0 ? 0.5 * (scores[i - 1] - scores[i + 1]) / curve : 0
-        return (Double(lags.lowerBound + i) + Double(shift), scores[i])
-    }
-
-    /// Whether, from within 20 ms of the onset, the waveform repeats at one period for 100 ms: seven windows
-    /// in a row, 10 ms apart. That is a note, whatever its shape and however few its cycles.
-    private func repeatsAsANote(from onset: Int) -> Bool {
-        // What was there before. If that is what repeats afterwards, much quieter than what has just begun,
-        // then it is not the new sound that holds a pitch.
-        let before = period(from: onset - 20 - Self.window - 76)
-        let background = loudest(onset - 20 - Self.window..<onset - 20)
-        let burst = loudest(onset..<onset + 120)
-        let onlyBackgroundAfter = burst > 2 * background
-            && loudest(onset + 200..<onset + 280) < 1.3 * background
-
-        return [0, 20, 40].contains { delay in
-            let found = (0..<7).compactMap { period(from: onset + delay + $0 * 20) }
-            guard found.count == 7, found.allSatisfy({ $0.likeness > 0.99 }) else { return false }
-            if onlyBackgroundAfter, let before, before.likeness > 0.99,
-               abs(12 * log2(found[6].lag / before.lag)) < 0.5 {
-                return false
-            }
-            let lags = found.map(\.lag)
-            return lags.max()! / lags.min()! < pow(2, 1.0 / 12)
-        }
-    }
-
-    /// Whether the pitch stays put, to a semitone either way, for 100 ms: seven windows in a row.
-    private func holdsAPitch(_ pitches: [Double?]) -> Bool {
-        (0...pitches.count - 7).contains { start in
-            let run = pitches[start..<start + 7].compactMap { $0 }
-            return run.count == 7 && run.max()! - run.min()! <= 2
-        }
     }
 }
 
