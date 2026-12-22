@@ -6,9 +6,13 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "WaveCore", targets: ["WaveCore"]),
+        .library(name: "WaveAnalysis", targets: ["WaveAnalysis"]),
     ],
     targets: [
         .target(name: "WaveCore"),
         .testTarget(name: "WaveCoreTests", dependencies: ["WaveCore"]),
+        .target(name: "WaveAnalysis", dependencies: ["WaveCore"]),
+        .testTarget(name: "WaveAnalysisTests", dependencies: ["WaveAnalysis"],
+                    resources: [.copy("Fixtures")]),
     ]
 )

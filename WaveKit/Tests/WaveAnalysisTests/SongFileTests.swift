@@ -1,0 +1,213 @@
+import AVFoundation
+import Accelerate
+import Testing
+@testable import WaveAnalysis
+
+/// A 440 Hz tone with a 1 ms click centred on 1.000 s.
+private func toneWithClick(at time: Double) -> Float {
+    var sample = 0.2 * sin(2 * .pi * 440 * time)
+    let offset = time - 1
+    if abs(offset) < 0.0005 { sample += 0.7 * (0.5 + 0.5 * cos(2 * .pi * offset / 0.001)) }
+    return Float(sample)
+}
+
+private var pcm16: [String: Any] {
+    [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 1,
+     AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false]
+}
+
+/// A folder for one test's files, removed when the test ends.
+private final class Folder {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+
+    init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    func write(_ name: String, settings: [String: Any] = pcm16, seconds: Double = 3,
+               signal: (Double) -> Float = toneWithClick) throws -> URL {
+        let target = url.appending(path: name)
+        let file = try AVAudioFile(forWriting: target, settings: settings)
+        let rate = file.processingFormat.sampleRate
+        let frames = AVAudioFrameCount(seconds * rate)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        buffer.frameLength = frames
+        let channels = try #require(buffer.floatChannelData)
+        for frame in 0..<Int(frames) {
+            let sample = signal(Double(frame) / rate)
+            for channel in 0..<Int(file.processingFormat.channelCount) { channels[channel][frame] = sample }
+        }
+        try file.write(from: buffer)
+        file.close()
+        return target
+    }
+}
+
+private func allBlocks(_ song: SongFile, seconds: Double, overlap: Double)
+    async throws -> [(start: Double, samples: [Float])] {
+    var blocks: [(start: Double, samples: [Float])] = []
+    for try await block in song.blocks(seconds: seconds, overlap: overlap) { blocks.append(block) }
+    return blocks
+}
+
+private func decoded(_ song: SongFile) async throws -> [Float] {
+    let blocks = try await allBlocks(song, seconds: 30, overlap: 0)
+    return blocks.flatMap(\.samples)
+}
+
+/// Seconds into 48 kHz samples at which the click is loudest.
+private func clickTime(_ samples: [Float]) -> Double {
+    let loudest = samples.indices.max { abs(samples[$0]) < abs(samples[$1]) } ?? 0
+    return Double(loudest) / 48_000
+}
+
+/// The strongest frequency in 65 536 samples of 48 kHz audio.
+private func peakFrequency(_ samples: ArraySlice<Float>) throws -> Double {
+    let count = 65_536
+    let windowed = vDSP.multiply(Array(samples.prefix(count)),
+                                 vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
+                                             count: count, isHalfWindow: false))
+    let transform = try vDSP.DiscreteFourierTransform(count: count, direction: .forward,
+                                                      transformType: .complexComplex, ofType: Float.self)
+    let output = transform.transform(real: windowed, imaginary: [Float](repeating: 0, count: count))
+    let power = (0..<count / 2).map {
+        Double(hypot(output.real[$0], output.imaginary[$0]))
+    }
+    let bin = try #require((1..<power.count - 1).max { power[$0] < power[$1] })
+    let (below, at, above) = (log(power[bin - 1]), log(power[bin]), log(power[bin + 1]))
+    let offset = 0.5 * (below - above) / (below - 2 * at + above)
+    return (Double(bin) + offset) * 48_000 / Double(count)
+}
+
+@Test(arguments: [(44_100.0, 1, 16), (48_000.0, 2, 24), (96_000.0, 2, 24)])
+func keepsPitchAndTiming(rate: Double, channels: Int, bits: Int) async throws {
+    let folder = try Folder()
+    var settings = pcm16
+    settings[AVSampleRateKey] = rate
+    settings[AVNumberOfChannelsKey] = channels
+    settings[AVLinearPCMBitDepthKey] = bits
+    let song = try await SongFile(url: folder.write("tone.wav", settings: settings))
+    let samples = try await decoded(song)
+    #expect(song.duration == 3)
+    #expect(samples.count == 144_000)
+    #expect(abs(clickTime(samples) - 1) <= 0.001)
+    #expect(abs(try peakFrequency(samples[72_000...]) - 440) <= 1)
+    // The tone runs to the last sample: nothing was lost and made up with silence.
+    #expect(vDSP.maximumMagnitude(samples.suffix(120).map { $0 }) > 0.1)
+}
+
+@Test(arguments: ["tone.wav", "tone.aiff", "tone.m4a", "click.mp3"])
+func readsEveryFormat(name: String) async throws {
+    let folder = try Folder()
+    let url: URL
+    switch name {
+    case "click.mp3":
+        url = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    case "tone.aiff":
+        var settings = pcm16
+        settings[AVLinearPCMIsBigEndianKey] = true
+        url = try folder.write(name, settings: settings)
+    case "tone.m4a":
+        url = try folder.write(name, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100.0, AVNumberOfChannelsKey: 2,
+        ])
+    default:
+        url = try folder.write(name)
+    }
+    let song = try await SongFile(url: url)
+    let samples = try await decoded(song)
+    #expect(song.url == url)
+    #expect(abs(clickTime(samples) - 1) <= 0.005)
+    #expect(abs(song.duration - 3) < 0.001)
+    #expect(samples.count == Int((song.duration * 48_000).rounded()))
+}
+
+@Test func titleFallsBackToFileName() async throws {
+    let folder = try Folder()
+    let song = try await SongFile(url: folder.write("Night Drive.wav"))
+    #expect(song.title == "Night Drive")
+}
+
+@Test func titleComesFromTheTag() async throws {
+    let url = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    let song = try await SongFile(url: url)
+    #expect(song.title == "Fixture Song")
+}
+
+/// WAV keeps its tags where AVFoundation does not look.
+@Test(arguments: ["Night Drive", "Café – Nuit"])
+func titleComesFromAWavTag(title: String) async throws {
+    let folder = try Folder()
+    let url = try folder.write("untitled.wav")
+    var wav = try Data(contentsOf: url)
+    var text = Data(title.utf8) + [0]
+    let size = text.count
+    if size % 2 == 1 { text.append(0) }
+    wav += Data("LIST".utf8) + littleEndian(12 + text.count) + Data("INFOINAM".utf8) + littleEndian(size) + text
+    wav.replaceSubrange(4..<8, with: littleEndian(wav.count - 8))
+    try wav.write(to: url)
+
+    let song = try await SongFile(url: url)
+    #expect(song.title == title)
+    #expect(song.duration == 3)
+}
+
+private func littleEndian(_ value: Int) -> Data {
+    withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) }
+}
+
+/// Core Audio trims an MP3's padding itself only if the tag names LAME. The fixture's names FFmpeg's
+/// encoder, so both routes must give the same samples: none trimmed twice, none left behind.
+@Test func trimsMP3PaddingWhicheverEncoderRecordedIt() async throws {
+    let folder = try Folder()
+    let url = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    var bytes = try Data(contentsOf: url)
+    let name = try #require(bytes.range(of: Data("Lavc63.24".utf8)))
+    bytes.replaceSubrange(name, with: Data("LAME3.100".utf8))
+    let renamed = folder.url.appending(path: "lame.mp3")
+    try bytes.write(to: renamed)
+
+    let ours = try await decoded(SongFile(url: url))
+    let coreAudios = try await decoded(SongFile(url: renamed))
+    #expect(ours.count == 144_000)
+    #expect(coreAudios.count == 144_000)
+    #expect(zip(ours, coreAudios).allSatisfy { abs($0 - $1) < 0.001 })
+    #expect(abs(clickTime(ours) - 1) <= 0.001)
+}
+
+@Test func refusesBadFiles() async throws {
+    let folder = try Folder()
+    let text = folder.url.appending(path: "notes.mp3")
+    try String(repeating: "These are not the sounds you are looking for.\n", count: 2_000)
+        .write(to: text, atomically: true, encoding: .utf8)
+    let silence = try folder.write("silence.wav", seconds: 10) { _ in 0 }
+    let short = try folder.write("short.wav", seconds: 0.5)
+    let missing = folder.url.appending(path: "missing.wav")
+
+    await #expect(throws: SongError.unreadable) { try await SongFile(url: text) }
+    await #expect(throws: SongError.unreadable) { try await SongFile(url: missing) }
+    await #expect(throws: SongError.silent) { try await SongFile(url: silence) }
+    await #expect(throws: SongError.tooShort) { try await SongFile(url: short) }
+}
+
+/// A 7.5 s song in 3 s blocks overlapping by 1 s: starts every 2 s, the last one short.
+@Test func blocksOverlapAndCoverTheSong() async throws {
+    let folder = try Folder()
+    let song = try await SongFile(url: folder.write("long.wav", seconds: 7.5))
+    let whole = try await decoded(song)
+    let blocks = try await allBlocks(song, seconds: 3, overlap: 1)
+    #expect(blocks.map(\.start) == [0, 2, 4, 6])
+    #expect(blocks.map(\.samples.count) == [144_000, 144_000, 144_000, 72_000])
+    for block in blocks {
+        let first = Int(block.start * 48_000)
+        #expect(block.samples == Array(whole[first..<first + block.samples.count]))
+    }
+}
+
+/// No extra block that would only repeat the overlap of the one before.
+@Test func blocksStopAtTheEndOfTheSong() async throws {
+    let folder = try Folder()
+    let song = try await SongFile(url: folder.write("exact.wav", seconds: 5))
+    let blocks = try await allBlocks(song, seconds: 3, overlap: 1)
+    #expect(blocks.map(\.start) == [0, 2])
+    #expect(blocks.map(\.samples.count) == [144_000, 144_000])
+}
