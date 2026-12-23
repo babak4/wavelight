@@ -22,8 +22,8 @@ public final class SceneRenderer {
     public let commandQueue: MTLCommandQueue
 
     /// The first thing to go wrong on the GPU, or in giving it work, since the ink last started afresh, by
-    /// `prepare` or `move`. The pictures from then on cannot be trusted. That includes drawing the title and
-    /// artist name: one that fails is left out, and tried again at the next `updateLook` or fresh start.
+    /// `prepare` or `move`. The pictures from then on cannot be trusted. That includes drawing the lettering: a
+    /// line of it that fails is left out, and tried again at the next `updateLook` or fresh start.
     ///
     /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
     /// completed, this covers that picture and every step before it.
@@ -42,8 +42,8 @@ public final class SceneRenderer {
     private var waves: (Int) -> [Wave] = { _ in [] }
     /// Where `states` and `waves` come from, kept so that the look can change.
     private var director: SceneDirector?
-    private var title = TextLine(), artist = TextLine()
-    /// Those last taken up, which `title` and `artist` were set from.
+    private var title = TextLine(), artist = TextLine(), album = TextLine(), link = TextLine()
+    /// Those last taken up, which the lines of text were set from.
     private var lookSettings: SceneSettings?
     /// Stands in for a line with nothing to show.
     private let noText: MTLTexture
@@ -103,22 +103,22 @@ public final class SceneRenderer {
         }
     }
 
-    /// Takes up the title, artist name, font, artist strength and number of waves from the next picture drawn,
-    /// leaving the ink as it is. Other settings need `prepare`.
+    /// Takes up the title, artist name, album, address, font, artist strength and number of waves from the next
+    /// picture drawn, leaving the ink as it is. Other settings need `prepare`.
     public func updateLook(settings: SceneSettings) {
         lookSettings = settings
         let device = commandQueue.device
         let buffer = { self.makeTextBuffer(self.commandQueue) }
-        // Each on its own, so that one that fails does not stop the other.
-        do {
-            try title.set(settings.title, font: settings.fontName, device: device, makeBuffer: buffer)
-        } catch {
-            failures.note(error)
-        }
-        do {
-            try artist.set(settings.artist, font: settings.fontName, device: device, makeBuffer: buffer)
-        } catch {
-            failures.note(error)
+        let credits = Credits(settings)
+        let texts = [(\SceneRenderer.title, settings.title), (\.artist, settings.artist),
+                     (\.album, credits.album), (\.link, credits.link)]
+        // Each on its own, so that one that fails does not stop the others.
+        for (line, text) in texts {
+            do {
+                try self[keyPath: line].set(text, font: settings.fontName, device: device, makeBuffer: buffer)
+            } catch {
+                failures.note(error)
+            }
         }
         director?.updateLook(settings: settings)
         if let director { (states, waves) = (director.state, director.waves) }
@@ -219,6 +219,7 @@ public final class SceneRenderer {
             artistLevel: artist.texture == nil ? 0 : state.artistLevel,
             pictureWidth: Float(texture.width)
         )
+        let credits = creditLines(level: state.creditsLevel)
         // Metal does not accept an empty list.
         if ripples.isEmpty { ripples.append(Ripple(colour: SIMD3(), place: SIMD2(), radius: 0)) }
 
@@ -227,10 +228,31 @@ public final class SceneRenderer {
         encoder.setFragmentBytes(ripples, length: ripples.count * MemoryLayout<Ripple>.stride, index: 1)
         encoder.setFragmentBytes(looks, length: looks.count * MemoryLayout<WaveLine>.stride, index: 2)
         encoder.setFragmentBuffer(pointBuffer, offset: 0, index: 3)
+        encoder.setFragmentBytes(credits, length: credits.count * MemoryLayout<CreditLine>.stride, index: 4)
         encoder.setFragmentTexture(simulation.ink, index: 0)
         encoder.setFragmentTexture(title.texture ?? noText, index: 1)
         encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
+        encoder.setFragmentTexture(album.texture ?? noText, index: 3)
+        encoder.setFragmentTexture(link.texture ?? noText, index: 4)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    }
+
+    /// The lines of the credits, in the order they are read: title, artist name, album and address. Each takes its
+    /// room from top to bottom, and those there are stand together in the middle of the picture: one with nothing
+    /// to show takes none, and the rest close up.
+    private func creditLines(level: Float) -> [CreditLine] {
+        // The width of each one's box, and its room, as shares of the picture's width and height.
+        let lines: [(text: TextLine, width: Float, room: Float)] = [
+            (title, 0.5, 0.11), (artist, 0.36, 0.08), (album, 0.36, 0.08), (link, 0.42, 0.08),
+        ]
+        let height = lines.reduce(0) { $0 + ($1.text.texture == nil ? 0 : $1.room) }
+        // Heights are from the bottom of the picture up.
+        var top = 0.5 + height / 2
+        return lines.map { line in
+            guard line.text.texture != nil else { return CreditLine(centre: 0, width: line.width, level: 0) }
+            top -= line.room
+            return CreditLine(centre: top + line.room / 2, width: line.width, level: level)
+        }
     }
 
     /// How bright the sky and water are. At 0.8, where most of a song's fuller passages lie, they are as in the
@@ -263,6 +285,10 @@ private struct Scene {
 
 private struct WaveLine {
     var age, strength: Float
+}
+
+private struct CreditLine {
+    var centre, width, level: Float
 }
 
 private struct Ripple {

@@ -50,6 +50,16 @@ struct Waves {
     constant float *points;
 };
 
+/// One line of the credits.
+struct CreditLine {
+    /// The height of its middle.
+    float centre;
+    /// Of its box, as a share of the picture's.
+    float width;
+    /// How strongly it shows, 0...1: 0 when there is nothing to show.
+    float level;
+};
+
 struct Ripple {
     float3 colour;
     /// On the water.
@@ -151,11 +161,15 @@ static float3 waveLines(float2 p, constant Scene &scene, Waves waves) {
     return colour * (0.35 + 0.65 * scene.loudness);
 }
 
-// MARK: - Title and artist name
+// MARK: - Lettering
 
 /// The height of a line of text's box as a share of the picture's, for a box as wide as the picture. The box is
 /// 8 times as wide as it is high, as `textTexture` in TextTexture.swift makes it.
 constant float textHeight = aspect / 8;
+
+constant float3 titleColour = float3(0.74, 0.86, 1);
+/// Of all other lettering.
+constant float3 textColour = float3(0.62, 0.74, 1);
 
 /// Where the artist name rests, on the water.
 constant float2 artistPlace = float2(0.5, 0.53);
@@ -173,6 +187,11 @@ static float sharpLevel(texture2d<float> text, float width, constant Scene &scen
     return max(log2(text.get_width() / (width * scene.pictureWidth)) - 0.5, 0.0);
 }
 
+/// The soft light around the title: how much of `p` it covers from a mip level 128 texels wide.
+static float titleGlow(texture2d<float> text, float2 p, float2 centre, float width) {
+    return textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
+}
+
 /// The song title, gliding above the waves from right to left, a little higher when the song is loud, and
 /// glowing.
 static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
@@ -181,17 +200,16 @@ static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     // From just off the right edge to just off the left.
     float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress),
                            horizon + 0.215 + 0.03 * scene.loudness);
-    // The glow is a mip level 128 texels wide.
     float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
-        + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
-    return float3(0.74, 0.86, 1) * light * (0.8 + scene.lightning * 0.5);
+        + titleGlow(text, p, centre, width);
+    return titleColour * light * (0.8 + scene.lightning * 0.5);
 }
 
 /// The artist name, moving a little with the water's swell.
 static float3 artistName(float2 p, float swell, constant Scene &scene, texture2d<float> text) {
     const float width = 0.4;
     float cover = textCover(text, p + swell * float2(0.004, 0.007), artistPlace, width, sharpLevel(text, width, scene));
-    return float3(0.62, 0.74, 1) * cover * scene.artistLevel;
+    return textColour * cover * scene.artistLevel;
 }
 
 /// How much of the waves' reflection shows: much less behind the artist name.
@@ -199,6 +217,27 @@ static float behindArtist(float2 p, constant Scene &scene) {
     float2 away = (p - artistPlace) / float2(0.19, 0.05);
     away *= away;
     return 1 - 0.88 * smoothstep(0.0, 0.3, scene.artistLevel) * exp(-dot(away, away));
+}
+
+// MARK: - Credits
+
+/// How much of `p` one line of the credits lights, in the middle of the picture from side to side.
+static float creditCover(float2 p, constant CreditLine &line, constant Scene &scene, texture2d<float> text) {
+    if (line.level <= 0) { return 0; }
+    return textCover(text, p, float2(0.5, line.centre), line.width, sharpLevel(text, line.width, scene)) * line.level;
+}
+
+/// What the song is and where to hear it, as the picture ends: its title, glowing, artist name, album and address.
+static float3 credits(float2 p, constant Scene &scene, constant CreditLine *lines, texture2d<float> titleText,
+                      texture2d<float> artistText, texture2d<float> albumText, texture2d<float> linkText) {
+    float title = creditCover(p, lines[0], scene, titleText) * 0.95;
+    if (lines[0].level > 0) {
+        title += titleGlow(titleText, p, float2(0.5, lines[0].centre), lines[0].width) * lines[0].level;
+    }
+    float rest = creditCover(p, lines[1], scene, artistText) * 0.8
+        + creditCover(p, lines[2], scene, albumText) * 0.65
+        + creditCover(p, lines[3], scene, linkText) * 0.65;
+    return titleColour * title + textColour * rest;
 }
 
 // MARK: - Water
@@ -284,9 +323,12 @@ fragment float4 drawPicture(Corner in [[stage_in]],
                             constant Ripple *rippleList [[buffer(1)]],
                             constant WaveLine *waveList [[buffer(2)]],
                             constant float *wavePointList [[buffer(3)]],
+                            constant CreditLine *creditList [[buffer(4)]],
                             texture2d<float> ink [[texture(0)]],
                             texture2d<float> titleText [[texture(1)]],
-                            texture2d<float> artistText [[texture(2)]]) {
+                            texture2d<float> artistText [[texture(2)]],
+                            texture2d<float> albumText [[texture(3)]],
+                            texture2d<float> linkText [[texture(4)]]) {
     float2 p = in.place;
     Waves waves = { waveList, wavePointList };
     float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText)
@@ -296,5 +338,9 @@ fragment float4 drawPicture(Corner in [[stage_in]],
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;
     // Without grain, compressing a video would leave bands in the dark blues.
     colour += (grain(uint2(in.position.xy), scene.frame) - 0.5) / 200;
-    return float4(pow(max(colour, 0.0), 0.88) * scene.fade, 1);
+    // The picture fades, and the credits do not fade with it. The curve below is undone for the fade, so that it
+    // darkens the finished picture evenly.
+    colour = max(colour, 0.0) * pow(scene.fade, 1 / 0.88);
+    colour += credits(p, scene, creditList, titleText, artistText, albumText, linkText);
+    return float4(pow(colour, 0.88), 1);
 }

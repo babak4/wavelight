@@ -257,6 +257,79 @@ import WaveCore
         #expect(difference < 0.005, "They differ by \(difference)")
     }
 
+    // MARK: - Credits
+
+    /// The same letters in every field, so that the heights of the lines are those of their lettering.
+    private let credited = SceneSettings(title: "MERIDIAN", artist: "MERIDIAN", album: "MERIDIAN", link: "MERIDIAN")
+
+    @Test func creditsShowOnBlack() throws {
+        let stage = try Stage()
+        let ending = FrameState(creditsLevel: 1, fade: 0)
+        let shown = stage.show(ending, text: credited)
+
+        let lines = shown.lines()
+        try #require(lines.count == 4, "\(lines)")
+        #expect(lines.allSatisfy { abs($0.centre.x - 0.5) < 0.01 }, "\(lines)")
+        #expect(abs((lines[0].y.lowerBound + lines[3].y.upperBound) / 2 - 0.5) < 0.02, "\(lines)")
+        #expect(lines.dropFirst().allSatisfy { lines[0].size.y > $0.size.y }, "\(lines)")
+        #expect(stage.show(FrameState(fade: 0), text: credited).brightness == 0)
+
+        // The address is drawn as `Credits` has it, to be read.
+        var address = credited
+        address.link = "https://www.MERIDIAN/?si=abc"
+        #expect(stage.show(ending, text: address) == shown)
+    }
+
+    @Test func creditsCloseUp() throws {
+        let stage = try Stage()
+        let ending = FrameState(creditsLevel: 1, fade: 0)
+        var three = credited
+        three.album = ""
+
+        let lines = stage.show(ending, text: three).lines()
+        try #require(lines.count == 3, "\(lines)")
+        let gaps = [1, 2].map { lines[$0].y.lowerBound - lines[$0 - 1].y.upperBound }
+        #expect(abs(gaps[0] - gaps[1]) < 0.015, "\(gaps)")
+        #expect(abs((lines[0].y.lowerBound + lines[2].y.upperBound) / 2 - 0.5) < 0.02, "\(lines)")
+
+        let alone = stage.show(ending, text: SceneSettings(artist: "MERIDIAN")).lines()
+        try #require(alone.count == 1, "\(alone)")
+        #expect(abs(alone[0].centre.x - 0.5) < 0.01 && abs(alone[0].centre.y - 0.5) < 0.02, "\(alone)")
+    }
+
+    @Test func longCreditsFit() throws {
+        let text = String(String(repeating: "Slow Meridian ", count: 9).prefix(120))
+        let address = String(String(repeating: "soundcloud.com/slow-meridian/", count: 5).prefix(120))
+        #expect(text.count == 120 && address.count == 120)
+        let stage = try Stage()
+        let settings = SceneSettings(title: text, artist: text, album: text, link: address)
+
+        // Small letters are faint, so any light counts.
+        let lines = stage.show(FrameState(creditsLevel: 1, fade: 0), text: settings).lines(above: 30)
+
+        try #require(lines.count == 4, "\(lines)")
+        for line in lines {
+            #expect(line.x.lowerBound > 0.02 && line.x.upperBound < 0.98, "\(line)")
+            #expect(line.y.lowerBound > 0.02 && line.y.upperBound < 0.98, "\(line)")
+        }
+    }
+
+    /// The album and address can change too, while the picture fades, and the ink carries on.
+    @Test func creditsTakeUpNewText() throws {
+        var before = credited, after = credited
+        (before.album, after.album) = ("One", "Two")
+        // A second and a half after the song, with the ink and the credits each half there.
+        let playing = try Stage(), fresh = try Stage()
+        playing.play(busySong, settings: before, to: 810)
+        fresh.play(busySong, settings: after, to: 810)
+        let old = playing.picture()
+
+        playing.renderer.updateLook(settings: after)
+
+        #expect(playing.picture() != old)
+        #expect(playing.picture() == fresh.picture())
+    }
+
     /// Text, font and strength can change while the song plays, and the ink carries on.
     @Test(arguments: ["First", ""])
     func textChangesWithoutRestarting(firstTitle: String) throws {
@@ -340,6 +413,28 @@ private extension Picture {
         guard right >= 0 else { return nil }
         return Area(x: Double(left) / Double(width)..<Double(right + 1) / Double(width),
                     y: Double(top) / Double(height)..<Double(bottom + 1) / Double(height))
+    }
+
+    /// The lines of lettering on a black picture, from the top down: each run of rows with anything brighter than
+    /// a sum of red, green and blue, with all that is in it. The sum to start with leaves out the title's glow.
+    func lines(above light: Int = 150) -> [Area] {
+        var lines: [Area] = []
+        var run: (left: Int, right: Int, top: Int)?
+        // A row past the last, to end a run that reaches it.
+        for row in 0...height {
+            let lit = row == height ? [] : (0..<width).filter { column in
+                let pixel = (row * width + column) * 4
+                return (0..<3).reduce(0) { $0 + Int(bytes[pixel + $1]) } > light
+            }
+            if let first = lit.first, let last = lit.last {
+                run = (min(run?.left ?? first, first), max(run?.right ?? last, last), run?.top ?? row)
+            } else if let ended = run {
+                lines.append(Area(x: Double(ended.left) / Double(width)..<Double(ended.right + 1) / Double(width),
+                                  y: Double(ended.top) / Double(height)..<Double(row) / Double(height)))
+                run = nil
+            }
+        }
+        return lines
     }
 
     func average(of area: Area) -> SIMD3<Float> {
