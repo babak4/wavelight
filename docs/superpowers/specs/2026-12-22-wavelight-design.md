@@ -2,6 +2,7 @@
 
 Date: 2026-12-22. Status: approved.
 Sections 5, 7 and 10 are changed by `2026-12-23-live-waveform-and-note-columns-design.md`.
+`2026-12-23-blown-waves-and-credits-design.md` changes the video's length, settings and lettering, and wins.
 
 Points marked **[call]** were decided by the designer, not by the owner. Everything else came from the owner or was approved by them in a mockup.
 

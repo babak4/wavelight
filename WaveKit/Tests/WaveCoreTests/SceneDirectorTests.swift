@@ -77,7 +77,8 @@ import WaveCore
         let all = drops(SceneDirector(score: score, settings: SceneSettings(noteDetail: 1)))
 
         #expect(usual.count == 2 && clearest.count == 1 && all.count == 3)
-        // Showing more notes leaves the others where they were.
+        // Showing more notes leaves the others' depth and place within their column as they were. These are all one
+        // pitch, with the one column, so they do not move at all.
         #expect(Array(all.suffix(2)) == usual)
         #expect(all.last == clearest.first)
     }

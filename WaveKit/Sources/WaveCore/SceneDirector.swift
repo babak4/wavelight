@@ -236,7 +236,8 @@ private extension SceneDirector {
     static func addNoteDrops(_ score: Score, noteDetail: Double, seed: UInt64, to drops: inout [[Drop]]) {
         var random = SeededRandom(seed: seed)
         let clear = score.notes.compactMap { note -> Candidate<(note: NoteEvent, jitter: Double, depth: Double)>? in
-            // Drawn for hidden notes too, so that showing more of them does not move the others.
+            // Drawn for hidden notes too, so that showing more of them leaves the others' depth, and their place within
+            // their column, as they were. The columns themselves may move.
             let jitter = random.next() - 0.5
             let depth = 0.14 + 0.74 * random.next()
             guard Double(note.clarity) >= 1 - noteDetail else { return nil }
@@ -313,7 +314,7 @@ private extension SceneDirector {
         return fullest
     }
 
-    /// The ink colour for a pitch from 0 (lowest) to 1.
+    /// The ink colour for a column's place across the picture, from 0 (the leftmost) to 1.
     static func colour(_ pitch: Float) -> SIMD3<Float> {
         let position = min(pitch, 0.999) * Float(palette.count - 1)
         let lower = Int(position)

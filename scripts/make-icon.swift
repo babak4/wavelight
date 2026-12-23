@@ -1,4 +1,4 @@
-// Draws the app icon: the night sea at its simplest, with a horizon, one pad line and one drop.
+// Draws the app icon: the night sea at its simplest, with a horizon, one line of sound and one drop.
 // swift scripts/make-icon.swift App/Assets.xcassets/AppIcon.appiconset
 import AppKit
 
@@ -46,7 +46,7 @@ func draw(in context: CGContext) {
     context.setFillColor(colour(120, 145, 235, 0.55))
     context.fill(CGRect(x: tile.minX, y: horizon - 3, width: tile.width, height: 6))
 
-    // The pad line, quietest at the edges.
+    // The line of sound, quietest at the edges.
     let line = CGMutablePath()
     for step in 0...400 {
         let x = CGFloat(step) / 400
