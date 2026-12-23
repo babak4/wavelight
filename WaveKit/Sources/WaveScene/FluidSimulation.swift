@@ -27,14 +27,16 @@ final class FluidSimulation {
 
     /// The latest drops, oldest first, for drawing their ripples.
     private(set) var recentDrops: [RecentDrop] = []
-    /// Colour, multiplied by the amount of ink, and the amount in alpha. It is filled in by the command buffer
-    /// of the latest step, so it means nothing until there has been a step after `init` or `reset`. Steps
-    /// take turns with two textures: ask again after each one.
-    var ink: MTLTexture { inkField.current }
+    /// Colour, multiplied by the amount of ink, and the amount in alpha, as the latest step's command buffer
+    /// leaves it. Before the first step after `init` or `reset` it is a single empty texel. The texture changes
+    /// from step to step, so ask again after each one.
+    var ink: MTLTexture { needsClearing ? noInk : inkField.current }
 
     private var inkField, velocity, pressure: Field
-    private let divergence: MTLTexture
+    private let divergence, noInk: MTLTexture
     private let clear, addDrop, stir, findDivergence, relaxPressure, applyPressure, carry: MTLComputePipelineState
+    /// Whether the textures still hold what was there before `init` or `reset`. The next step empties them, as
+    /// only then is there a command buffer that runs after those already using them.
     private var needsClearing = true
 
     init(device: MTLDevice) throws {
@@ -64,9 +66,18 @@ final class FluidSimulation {
         velocity = Field(current: try texture(.rg16Float, Self.flowSize), next: try texture(.rg16Float, Self.flowSize))
         pressure = Field(current: try texture(.r16Float, Self.flowSize), next: try texture(.r16Float, Self.flowSize))
         divergence = try texture(.r16Float, Self.flowSize)
+
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: 1, height: 1, mipmapped: false
+        )
+        descriptor.storageMode = .shared
+        guard let noInk = device.makeTexture(descriptor: descriptor) else { throw SceneError.noTexture }
+        noInk.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [Float16](repeating: 0, count: 4),
+                      bytesPerRow: 8)
+        self.noInk = noInk
     }
 
-    /// Forgets every drop. The next step starts with clear, still water.
+    /// Forgets every drop, leaving clear, still water.
     func reset() {
         recentDrops = []
         needsClearing = true
