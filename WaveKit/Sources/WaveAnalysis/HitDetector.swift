@@ -6,33 +6,46 @@ import WaveCore
 /// Times are those of the onsets, counted from the first sample. Strengths are 0...1, against the strongest
 /// of their kind in these samples.
 func detectHits(_ samples: [Float]) -> (kicks: [HitEvent], hits: [HitEvent]) {
-    let whole = spectrogram(samples, window: 2048)
-    return (kicks(in: samples, whole), highHits(in: split(whole).percussive))
+    let found = hitRises(samples)
+    return (rateRises(found.kicks), rateRises(found.hits))
 }
 
 /// The bass drums alone, as `detectHits` finds them. Much quicker, as nothing has to be separated.
 func detectKicks(_ samples: [Float]) -> [HitEvent] {
-    kicks(in: samples, spectrogram(samples, window: 2048))
+    rateRises(kickRises(in: samples, spectrogram(samples, window: 2048)))
+}
+
+/// What may be bass drums and other hits, before they are weighed against the rest of the song. A caller
+/// analysing a song in pieces joins these, and then rates them all together.
+func hitRises(_ samples: [Float]) -> (kicks: [Rise], hits: [Rise]) {
+    let whole = spectrogram(samples, window: 2048)
+    return (kickRises(in: samples, whole), highRises(in: split(whole).percussive))
 }
 
 // MARK: - Rises
 
+/// Seconds from one frame of the spectrograms used here to the next.
+private let frameTime = 0.01
+
 /// A sudden rise in the level of a band of frequencies.
-private struct Rise {
-    /// The frame at which the level climbs fastest, which is where the sound begins.
-    let frame: Int
+struct Rise: Sendable {
+    /// The frame at which the level climbs fastest, which is where the sound begins. A caller joining pieces
+    /// of a song adds where the piece begins.
+    var frame: Int
     /// How far the level climbs.
     let size: Float
+    /// Whether it sounds like the kind of drum looked for.
+    var isDrum = false
 }
 
-/// The sudden rises among `bins` that stand out: at least `floor`, and not far short of the biggest.
+/// The sudden rises among `bins`, of at least `floor`.
 private func rises(in s: Spectrogram, bins: Range<Int>, floor: Float) -> [Rise] {
     let levels = s.frames.map { sqrt(vDSP.sumOfSquares($0[bins])) }
     // The song counts as silent beyond its ends.
     func level(_ frame: Int) -> Float { levels.indices.contains(frame) ? levels[frame] : 0 }
     let climbs = levels.indices.map { level($0 + 1) - level($0 - 1) }
 
-    let found = levels.indices.compactMap { frame -> Rise? in
+    return levels.indices.compactMap { frame -> Rise? in
         // The fastest climb within 80 ms either way; of equal ones, the first.
         let climb = climbs[frame]
         guard climb > 0,
@@ -47,18 +60,18 @@ private func rises(in s: Spectrogram, bins: Range<Int>, floor: Float) -> [Rise] 
         return peak - before >= max(floor, before / 4) && peak > recent * 1.05
             ? Rise(frame: frame, size: peak - before) : nil
     }
-
-    // The third biggest, so that one freak bang cannot silence everything else.
-    let biggest = found.map(\.size).sorted(by: >).prefix(3).last ?? 0
-    return found.filter { $0.size >= biggest * 0.15 }
 }
 
-/// An event for each rise, as strong as its size is against the strongest of them.
-private func events(for rises: [Rise], hop: Double) -> [HitEvent] {
-    let sizes = rises.map(\.size).sorted()
+/// An event for each drum among the rises of a song that is not far short of the biggest rise, as strong as
+/// its size is against the strongest of them.
+func rateRises(_ rises: [Rise]) -> [HitEvent] {
+    // The third biggest, so that one freak bang cannot silence everything else.
+    let biggest = rises.map(\.size).sorted(by: >).prefix(3).last ?? 0
+    let drums = rises.filter { $0.isDrum && $0.size >= biggest * 0.15 }
+    let sizes = drums.map(\.size).sorted()
     guard !sizes.isEmpty else { return [] }
     let strongest = sizes[(sizes.count - 1) * 9 / 10]
-    return rises.map { HitEvent(time: Double($0.frame) * hop, strength: min($0.size / strongest, 1)) }
+    return drums.map { HitEvent(time: Double($0.frame) * frameTime, strength: min($0.size / strongest, 1)) }
 }
 
 // MARK: - Bass drums
@@ -68,12 +81,15 @@ private let lowFloor: Float = 0.01
 /// The highest frequency a kick can have fallen to.
 private let highestKickFrequency = 125.0
 
-private func kicks(in samples: [Float], _ s: Spectrogram) -> [HitEvent] {
+private func kickRises(in samples: [Float], _ s: Spectrogram) -> [Rise] {
     // Bins 1...5 are 23-117 Hz.
-    let candidates = rises(in: s, bins: 1..<6, floor: lowFloor)
+    var candidates = rises(in: s, bins: 1..<6, floor: lowFloor)
     guard !candidates.isEmpty else { return [] }
     let low = LowSound(samples)
-    return events(for: candidates.filter { low.isKick(at: Double($0.frame) * s.hop) }, hop: s.hop)
+    for index in candidates.indices {
+        candidates[index].isDrum = low.isKick(at: Double(candidates[index].frame) * s.hop)
+    }
+    return candidates
 }
 
 /// The bottom of the song, at 2000 samples a second, and the pitch of what starts in it.
@@ -236,15 +252,17 @@ private struct LowSound {
 /// The quietest hit, as the level of everything above 1.5 kHz.
 private let highFloor: Float = 0.015
 
-private func highHits(in percussive: Spectrogram) -> [HitEvent] {
+private func highRises(in percussive: Spectrogram) -> [Rise] {
     // Bin 64 is 1.5 kHz. The last bin, at half the sample rate, is left out so the rest divide into whole
     // bands of 750 Hz.
     let bins = 64..<percussive.window / 2
-    let found = rises(in: percussive, bins: bins, floor: highFloor).filter {
+    var found = rises(in: percussive, bins: bins, floor: highFloor)
+    for index in found.indices {
         // Two frames on, the window holds as much of the new sound as it will before that starts to die.
-        flatness(of: percussive.frames[min($0.frame + 2, percussive.frames.count - 1)][bins]) > 0.4
+        let after = percussive.frames[min(found[index].frame + 2, percussive.frames.count - 1)]
+        found[index].isDrum = flatness(of: after[bins]) > 0.4
     }
-    return events(for: found, hop: percussive.hop)
+    return found
 }
 
 /// How evenly the energy is spread between neighbouring frequencies, 0...1. Noise is about 0.6, and the

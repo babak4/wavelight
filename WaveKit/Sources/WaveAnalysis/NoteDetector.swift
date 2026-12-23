@@ -15,7 +15,7 @@ let noteSettlingTime = 1.0
 /// notes within 30 s and the loudest of all these samples. Clarity, also 0...1, is how far a note stands
 /// out from what else is sounding; the doubtful ones are low.
 func detectNotes(_ samples: [Float]) -> [NoteEvent] {
-    rateNotes(noteCandidates(samples))
+    rateNotes(noteCandidates(samples, kicks: detectKicks(samples)))
 }
 
 /// Something that may be a note, before it is weighed against the rest of the song.
@@ -37,9 +37,10 @@ struct NoteCandidate: Sendable {
     let suddenness: Float
 }
 
-/// What may be notes in 48 kHz mono samples, in order of time. See `noteSettlingTime`.
-func noteCandidates(_ samples: [Float]) -> [NoteCandidate] {
-    let drums = removingKicks(samples, at: detectKicks(samples).map(\.time))
+/// What may be notes in 48 kHz mono samples, in order of time. `kicks` are those that `detectKicks` finds in
+/// them. See `noteSettlingTime`.
+func noteCandidates(_ samples: [Float], kicks: [HitEvent]) -> [NoteCandidate] {
+    let drums = removingKicks(samples, at: kicks.map(\.time))
     let s = spectrogram(drums.rest, window: 2048)
     let starts = onsets(in: s)
     let transform = Transform(size: transformSize)
@@ -50,9 +51,9 @@ func noteCandidates(_ samples: [Float]) -> [NoteCandidate] {
     return distinct(found.sorted { $0.time < $1.time })
 }
 
-/// The same pitch again within 80 ms is the same note, heard at two onsets: the first stands, unless the
-/// note clearly began at the second.
-private func distinct(_ found: [NoteCandidate]) -> [NoteCandidate] {
+/// The same pitch again within 80 ms is the same note, heard at two onsets or in two pieces of a song that
+/// overlap: the first stands, unless the note clearly began at the second. Takes candidates in order of time.
+func distinct(_ found: [NoteCandidate]) -> [NoteCandidate] {
     var kept: [NoteCandidate] = []
     var latest: [Double: Int] = [:]
     for candidate in found {

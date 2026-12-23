@@ -35,18 +35,18 @@ public struct TestSong: Sendable {
     public static let fullMixGap: ClosedRange<Double> = 14...17
 
     /// A sawtooth arpeggio, MIDI 45-84, in sixteenths at 106 bpm.
-    public static func sequence() -> TestSong {
-        var song = TestSong(seconds: 20)
-        song.addArpeggio(in: 0...20)
+    public static func sequence(seconds: Double = 20) -> TestSong {
+        var song = TestSong(seconds: seconds)
+        song.addArpeggio(in: 0...seconds)
         return song
     }
 
     /// A kick on every beat over a bass line in eighths, MIDI 34-50, each bass note echoed a dotted eighth later.
     /// Without the kick, everything else is the same.
-    public static func kickOverBass(withKick: Bool = true) -> TestSong {
-        var song = TestSong(seconds: 20)
-        song.addBass(in: 0...20)
-        if withKick { song.addKicks(in: 0...20) }
+    public static func kickOverBass(withKick: Bool = true, seconds: Double = 20) -> TestSong {
+        var song = TestSong(seconds: seconds)
+        song.addBass(in: 0...seconds)
+        if withKick { song.addKicks(in: 0...seconds) }
         return song
     }
 

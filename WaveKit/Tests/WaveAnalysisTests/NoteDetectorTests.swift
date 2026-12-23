@@ -301,6 +301,6 @@ func aWaveringChordHasNoNewNotes(chord: (detune: Double, vibrato: Double, rate: 
     var random = SeededRandom(seed: 5)
     // Evenly spread noise has a root mean square of its peak over the square root of 3.
     let peak = powf(10, -50 / 20) * sqrtf(3)
-    let hiss = (0..<240_000).map { _ in Float(random.next() * 2 - 1) * peak }
+    let hiss = (0..<480_000).map { _ in Float(random.next() * 2 - 1) * peak }
     #expect(detectNotes(hiss).isEmpty)
 }

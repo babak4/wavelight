@@ -1,0 +1,166 @@
+import Accelerate
+import Foundation
+import Testing
+import WaveCore
+import WaveTestSupport
+@testable import WaveAnalysis
+
+/// Saves the song to a file of its own, as the app would be given one, and analyses it.
+private func analyse(_ song: TestSong, progress: @Sendable (Double) -> Void = { _ in }) async throws -> Score {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+    try song.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    return try await SongAnalyser().analyse(try await SongFile(url: url), progress: progress)
+}
+
+/// What the app shows as it starts: it hides notes less clear than this.
+private func shown(_ notes: [NoteEvent]) -> [NoteEvent] {
+    notes.filter { $0.clarity >= 0.5 }
+}
+
+private func isPlayed(_ note: NoteEvent, by found: NoteEvent) -> Bool {
+    abs(found.time - note.time) <= 0.03 && abs(found.pitch - note.pitch) <= 1
+}
+
+@Test func followsPads() async throws {
+    let song = TestSong.padsOnly()
+    let score = try await analyse(song)
+    #expect(score.pads.count == 200 && score.loudness.count == 200)
+    // A song of one block has the pads of its samples.
+    #expect(score.pads == trackPads(song.samples))
+    // The middle of each of the two chords.
+    for time in [5.0, 14.6] {
+        let pad = score.pad(at: time)
+        let chord = song.truth.pads[Int(time * 10)].pitches
+        #expect(pad.level > 0.5, "at \(time)")
+        #expect(pad.pitches.count == 3, "at \(time): \(pad.pitches)")
+        for pitch in chord {
+            #expect(pad.pitches.contains { abs($0 - pitch) <= 0.5 }, "\(pitch) at \(time): \(pad.pitches)")
+        }
+    }
+}
+
+/// Plucked notes, drums and silence are not held sounds.
+@Test func padsStayLowWithoutPads() async throws {
+    for song in [TestSong.sequence(), TestSong.kickOverBass(), TestSong.hats()] {
+        let levels = try await analyse(song).pads.map(\.level).sorted()
+        #expect(levels[levels.count / 2] < 0.15)
+        #expect(levels[levels.count * 9 / 10] < 0.35)
+    }
+    let mix = try await analyse(TestSong.fullMix())
+    let gap = TestSong.fullMixGap
+    for time in stride(from: gap.lowerBound + 0.5, through: gap.upperBound - 0.5, by: 0.1) {
+        #expect(mix.pad(at: time).level < 0.05, "at \(time)")
+    }
+}
+
+@Test func loudnessFollowsTheSong() async throws {
+    // Ten seconds of a tone at each of three levels, 12 dB apart, and then nothing.
+    var song = TestSong.padsOnly()
+    song.samples = (0..<48_000 * 40).map { index in
+        let level: [Float] = [0.4, 0.1, 0.025, 0]
+        return level[index / 480_000] * Float(sin(2 * .pi * 440 * Double(index) / 48_000))
+    }
+    let score = try await analyse(song)
+    #expect(score.loudness.count == 400)
+    #expect(score.loudness.allSatisfy { (0...1).contains($0) })
+    let levels = [5.0, 15, 25, 35].map { score.loudness(at: $0) }
+    #expect(levels[0] > 0.95)
+    #expect(abs(levels[0] - levels[1] - 0.3) < 0.05 && abs(levels[1] - levels[2] - 0.3) < 0.05)
+    #expect(levels[3] == 0)
+    // Smoothed: a sudden change takes about 0.4 s.
+    #expect(score.loudness(at: 10) < levels[0] && score.loudness(at: 10) > levels[1])
+    #expect(abs(score.loudness(at: 10.3) - levels[1]) < 0.01)
+}
+
+/// The song is worked through in blocks, which meet at 29 s and 57 s.
+@Test func blocksJoinCleanly() async throws {
+    let song = TestSong.sequence(seconds: 70)
+    let score = try await analyse(song)
+    let found = shown(score.notes)
+    #expect(score.notes.map(\.time) == score.notes.map(\.time).sorted())
+    for join in [29.0, 57] {
+        // A second either way, so that there are several notes on each side.
+        let played = song.truth.notes.filter { abs($0.time - join) <= 1 }
+        for note in played {
+            #expect(found.count { isPlayed(note, by: $0) } == 1, "note at \(note.time)")
+        }
+        for extra in found where abs(extra.time - join) <= 0.1 {
+            #expect(played.contains { isPlayed($0, by: extra) }, "extra note at \(extra.time)")
+        }
+    }
+}
+
+@Test func drumsAndCurvesJoinCleanly() async throws {
+    let song = TestSong.kickOverBass(seconds: 70)
+    let score = try await analyse(song)
+    let kicks = match(score.kicks.map(\.time), song.truth.kicks.map(\.time), within: 0.03)
+    #expect(kicks.missed == 0 && kicks.extra == 0)
+    #expect(score.kicks.map(\.time) == score.kicks.map(\.time).sorted())
+    #expect(score.pads.count == 700 && score.loudness.count == 700)
+}
+
+/// A quiet stretch is weighed against the whole song, not against itself.
+@Test func faintClicksInAQuietStretchAreNotStrongHits() async throws {
+    let loud = TestSong.clicks(every: 0.5, count: 80)
+    var song = loud
+    let faint = loud.samples.map { $0 * 0.05 }
+    song.samples += faint
+    let score = try await analyse(song)
+    #expect(match(score.hits.map(\.time), loud.truth.hits.map(\.time), within: 0.03).missed == 0)
+    #expect(score.hits.allSatisfy { $0.time < loud.truth.duration }, "\(score.hits.filter { $0.time >= loud.truth.duration })")
+}
+
+@Test func fullMixMeetsTheBar() async throws {
+    let song = TestSong.fullMix()
+    let score = try await analyse(song)
+    let found = shown(score.notes)
+    let notes = song.truth.notes.filter { note in found.contains { isPlayed(note, by: $0) } }
+    #expect(Double(notes.count) >= 0.9 * Double(song.truth.notes.count), "\(notes.count) of \(song.truth.notes.count)")
+    let kicks = match(score.kicks.map(\.time), song.truth.kicks.map(\.time), within: 0.03)
+    #expect(Double(kicks.found) >= 0.9 * Double(song.truth.kicks.count), "\(kicks.found) of \(song.truth.kicks.count)")
+}
+
+/// The progress reports, kept in the order they came.
+private final class Reports: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Double] = []
+    var all: [Double] { lock.withLock { values } }
+    func add(_ value: Double) { lock.withLock { values.append(value) } }
+}
+
+@Test func progressOnlyRises() async throws {
+    let reports = Reports()
+    _ = try await analyse(TestSong.sequence(seconds: 70)) { reports.add($0) }
+    let values = reports.all
+    #expect(values.first == 0 && values.last == 1)
+    #expect(values == values.sorted())
+    #expect(values.count > 3)
+}
+
+@Test func cancellingStopsTheAnalysis() async throws {
+    let task = Task {
+        try await analyse(TestSong.sequence(seconds: 70)) { progress in
+            if progress > 0 { withUnsafeCurrentTask { $0?.cancel() } }
+        }
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+/// Only meaningful in a release build:
+/// WAVELIGHT_SPEED_TESTS=1 swift test -c release -Xswiftc -enable-testing --filter isFastEnough
+@Test(.enabled(if: ProcessInfo.processInfo.environment["WAVELIGHT_SPEED_TESTS"] == "1"))
+func isFastEnough() async throws {
+    var song = TestSong.fullMix()
+    song.samples = Array([[Float]](repeating: song.samples, count: 10).joined())
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).wav")
+    try song.write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let start = ContinuousClock.now
+    let score = try await SongAnalyser().analyse(try await SongFile(url: url)) { _ in }
+    let taken = ContinuousClock.now - start
+    print("Analysed \(score.duration) s of song in \(taken)")
+    #expect(score.duration == 300)
+    #expect(taken < .seconds(15))
+}
