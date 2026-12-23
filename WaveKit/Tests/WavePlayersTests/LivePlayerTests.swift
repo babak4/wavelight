@@ -132,9 +132,16 @@ import WaveTestSupport
     @Test func pausesWhenThereIsNothingToPlayThrough() {
         player.play()
         output.played = 2
-        output.report?(.failed)
+        output.report?(.failed("No sound."))
         #expect(!player.isPlaying)
         #expect(player.time == 2)
+        #expect(player.problem == "No sound.")
+
+        // Trying again is not enough: it must work.
+        player.play()
+        #expect(player.problem == "No sound.")
+        output.report?(.began)
+        #expect(player.isPlaying && player.problem == nil)
     }
 
     @Test func passesOnTheVolume() {
@@ -226,7 +233,7 @@ import WaveTestSupport
         // Then silence, for the picture to fade.
         #expect(heard.count == Int((8 - start) * 48_000))
         #expect(heard[expected.count...].allSatisfy { abs($0) < 1e-5 })
-        try await eventually { studio.events == [.ended] }
+        try await eventually { studio.events == [.began, .ended] }
         #expect(abs(studio.output.played - (8 - start)) < 0.02)
     }
 
@@ -245,7 +252,8 @@ import WaveTestSupport
         let expected = try #require(try reader.next())
         #expect((0..<expected.count / 2).allSatisfy { abs(heard[$0] - expected[$0 * 2]) < 1e-5 })
         #expect(abs(studio.output.played - 1) < 0.02)
-        #expect(studio.events.isEmpty)
+        // From the first and the last: the rest never began, and the first does not end.
+        #expect(studio.events.allSatisfy { $0 == .began })
     }
 
     /// As when the Mac is too busy to read the song for longer than there is sound waiting.
@@ -257,7 +265,35 @@ import WaveTestSupport
         let engine = try #require(studio.engine)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 144_000))
         #expect(try engine.renderOffline(144_000, to: buffer) == .success)
-        try await eventually { studio.events.first == .changed }
+        try await eventually { studio.events.contains(.changed) }
+    }
+
+    /// Less than half a sample from the end there is nothing left to play.
+    @Test func endsWhenNothingIsLeft() async throws {
+        let bench = try await Bench(.sequence(seconds: 5))
+        let studio = Studio(bench.song, end: 8)
+        studio.output.start(from: 8 - 0.2 / 48_000)
+        try await eventually { studio.events.contains(.ended) }
+    }
+
+    /// A seek and a change of device at once: what the old device had played says nothing of the new run.
+    @Test func startsAfreshWhenTheDeviceChangesDuringASeek() async throws {
+        let bench = try await Bench(.sequence(seconds: 5))
+        let studio = Studio(bench.song, end: 8)
+        studio.output.start(from: 0)
+        _ = try await studio.render(seconds: 2)
+        try await eventually { studio.events == [.began] }
+
+        let old = try #require(studio.engine)
+        studio.output.queue.suspend()
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: old)
+        studio.output.start(from: 3)
+        studio.output.queue.resume()
+        try await eventually { studio.output.isFed && studio.events.count > 1 }
+        #expect(studio.engine !== old)
+        #expect(studio.output.played < 0.01)
+        // It begins once, with no need to start again.
+        #expect(studio.events == [.began, .began])
     }
 
     @Test func survivesDeviceChange() async throws {
@@ -291,6 +327,7 @@ import WaveTestSupport
         player.play()
         try await eventually { !player.isPlaying }
         #expect(player.time == 2)
+        #expect(player.problem == "There is no sound output. Connect speakers or headphones, then press Play.")
     }
 
     @Test func volumeChangesTheSound() async throws {

@@ -141,6 +141,22 @@ import WaveCore
         #expect(stage.renderer.failure != nil)
     }
 
+    /// Going back starts the ink afresh, which must neither hide a name that is missing nor leave it out for good.
+    @Test func movingBackTriesNamesAgain() throws {
+        let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name")
+        let stage = try Stage(), whole = try Stage()
+        whole.play(Score(duration: 10), settings: settings, to: 60)
+        stage.renderer.makeTextBuffer = { _ in nil }
+        stage.play(Score(duration: 10), settings: settings, to: 120)
+        stage.renderer.move(to: 90)
+        #expect(stage.renderer.failure != nil)
+
+        stage.renderer.makeTextBuffer = { $0.makeCommandBuffer() }
+        stage.renderer.move(to: 60)
+        #expect(stage.renderer.failure == nil)
+        #expect(stage.picture() == whole.picture())
+    }
+
     // MARK: - In the picture
 
     @Test func titleCrossesFromRightToLeft() throws {

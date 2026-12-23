@@ -23,7 +23,7 @@ public final class SceneRenderer {
 
     /// The first thing to go wrong on the GPU, or in giving it work, since the ink last started afresh, by
     /// `prepare` or `move`. The pictures from then on cannot be trusted. That includes drawing the title and
-    /// artist name: one that fails is left out, and tried again at the next `updateText` or `prepare`.
+    /// artist name: one that fails is left out, and tried again at the next `updateText` or fresh start.
     ///
     /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
     /// completed, this covers that picture and every step before it.
@@ -42,6 +42,8 @@ public final class SceneRenderer {
     /// Where `states` come from, kept so that the text can change.
     private var director: SceneDirector?
     private var title = TextLine(), artist = TextLine()
+    /// Those that `title` and `artist` were last set from.
+    private var textSettings: SceneSettings?
     /// Stands in for a line with nothing to show.
     private let noText: MTLTexture
     private var linger = 1.0
@@ -93,6 +95,8 @@ public final class SceneRenderer {
     public func move(to frame: Int) {
         if frame < self.frame || frame - self.frame > leadIn {
             restart(at: frame)
+            // A name that could not be drawn is tried again, and reported again if it still cannot be.
+            if let textSettings { updateText(settings: textSettings) }
         } else {
             advance(to: frame)
         }
@@ -101,6 +105,7 @@ public final class SceneRenderer {
     /// Takes up the title, artist name, font and artist strength from the next picture drawn, leaving the ink as
     /// it is. Other settings need `prepare`.
     public func updateText(settings: SceneSettings) {
+        textSettings = settings
         let device = commandQueue.device
         let buffer = { self.makeTextBuffer(self.commandQueue) }
         // Each on its own, so that one that fails does not stop the other.
@@ -120,6 +125,7 @@ public final class SceneRenderer {
 
     func prepare(linger: Double, at frame: Int, states: @escaping (Int) -> FrameState) {
         director = nil
+        textSettings = nil
         self.states = states
         self.linger = linger
         restart(at: frame)
