@@ -5,9 +5,14 @@ struct TitleSchedule: Sendable {
     /// When each crossing starts.
     private let starts: [Double]
 
-    /// The title crosses 3 s in and, in a song of a minute or more, again so as to finish 5 s before the end.
+    /// The title crosses 3 s in, or sooner in a very short song so as to finish a second before the picture
+    /// ends; a song too short even for that has no crossing. In a song of a minute or more it crosses again,
+    /// finishing 5 s before the end.
     init(duration: Double) {
-        starts = duration < 60 ? [3] : [3, duration - 5 - Self.crossing]
+        let first = min(3, duration + SceneDirector.tail - 1 - Self.crossing)
+        var starts = first < 0 ? [] : [first]
+        if duration >= 60 { starts.append(duration - 5 - Self.crossing) }
+        self.starts = starts
     }
 
     /// How far across the title is, 0...1, or -1 when it is not crossing.

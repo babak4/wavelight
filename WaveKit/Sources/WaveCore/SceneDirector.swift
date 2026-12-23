@@ -38,7 +38,8 @@ public struct FrameState: Equatable, Sendable {
     public var lightningPlace: SIMD2<Float>
     /// Height of the pad's waves, 0...1.
     public var padLevel: Float
-    /// Frequencies of the pad's pitches as multiples of the lowest, lowest first.
+    /// Frequencies of the pad's pitches as multiples of the lowest, in ascending order, from 1 to 4: notes
+    /// further up than that are brought down by octaves.
     public var padRatios: SIMD3<Float>
     /// Loudness of the whole song, 0...1.
     public var loudness: Float
@@ -88,6 +89,7 @@ public struct SceneDirector: Sendable {
     private let duration: Double
     private let artistStrength: Float
     private let title: TitleSchedule
+    private let hasTitle: Bool
     // Worked out in advance, as each depends on what came before it.
     private let drops: [[Drop]]
     private let lightning: [Float]
@@ -100,6 +102,7 @@ public struct SceneDirector: Sendable {
         frameCount = Int(((score.duration + Self.tail) * Double(framesPerSecond)).rounded())
         artistStrength = Float(settings.artistStrength)
         title = TitleSchedule(duration: score.duration)
+        hasTitle = !settings.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         let seed = Self.seed(of: score)
         var drops = [[Drop]](repeating: [], count: frameCount)
@@ -122,15 +125,16 @@ public struct SceneDirector: Sendable {
             padRatios: padRatios[index],
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
-            artistLevel: artistStrength * title.artistVisibility(at: time),
+            // With no title to make way for, the artist name stays.
+            artistLevel: artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1),
             fade: fade(at: time)
         )
     }
 
-    /// Up from dark in the first second, and back to dark over the tail.
+    /// Full until the song ends, then down to dark over the tail.
     private func fade(at time: Double) -> Float {
         let lastTime = Double(frameCount - 1) / Double(framesPerSecond)
-        return Float(min(smoothstep(0, 1, time), 1 - smoothstep(duration, lastTime, time)))
+        return Float(1 - smoothstep(duration, lastTime, time))
     }
 }
 
@@ -269,15 +273,19 @@ private extension SceneDirector {
         return (levels, ratios, loudness)
     }
 
-    /// Frequencies relative to the lowest pitch, in order of pitch so that they stay put when the pitches
-    /// change places in strength. Missing ones are 1.5 and 2.
+    /// Frequencies relative to the lowest pitch, in ascending order so that they stay put when the pitches
+    /// change places in strength. Missing ones are 1.5 and 2. Those over 4 are folded down by octaves, as
+    /// notes far apart would make waves too fine to see.
     static func ratios(of pitches: [Double]) -> SIMD3<Float> {
         let sorted = pitches.sorted()
-        var ratios = SIMD3<Float>(1, 1.5, 2)
+        var ratios = [1, 1.5, 2]
         for (index, pitch) in sorted.prefix(3).enumerated() {
-            ratios[index] = Float(pow(2, (pitch - sorted[0]) / 12))
+            var ratio = pow(2, (pitch - sorted[0]) / 12)
+            while ratio > 4 { ratio /= 2 }
+            ratios[index] = ratio
         }
-        return ratios
+        ratios.sort()
+        return SIMD3(Float(ratios[0]), Float(ratios[1]), Float(ratios[2]))
     }
 }
 

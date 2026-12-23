@@ -90,7 +90,7 @@ import simd
         #expect(distances != others)
     }
 
-    @Test(arguments: [2, 4, 8, 16])
+    @Test(arguments: [2, 3, 4, 8, 16])
     func lightningIsSafe(perSecond: Int) {
         let kicks = (0..<(10 * perSecond)).map { HitEvent(time: 1 + Double($0) / Double(perSecond), strength: 1) }
 
@@ -102,9 +102,9 @@ import simd
         #expect(light.allSatisfy { $0 >= 0 && $0 <= 1 })
         #expect(light[0..<60].allSatisfy { $0 == 0 })
         #expect(light[60] > 0.1 && light[61] > 0.7)
-        if perSecond == 2 {
+        if perSecond <= 3 {
             // Slow enough for every drum to flash.
-            #expect(peaks.count == 20)
+            #expect(peaks.count == 10 * perSecond)
         } else {
             // One flash, then a steady glow for as long as the drums go on.
             #expect(peaks.count == 1)
@@ -113,8 +113,32 @@ import simd
         #expect(light[800] < 0.01)
     }
 
-    @Test func unevenDrumsAreSafe() {
-        var random = SeededRandom(seed: 3)
+    // The mockup's pickup and downbeat, and then a softer second hit.
+    @Test(arguments: [(0.75, 1.0), (1.0, 0.6)] as [(Float, Float)])
+    func aPairOfDrumsFlashesTwice(first: Float, second: Float) {
+        func light(_ kicks: [HitEvent]) -> [Float] {
+            states(SceneDirector(score: Score(duration: 5, kicks: kicks), settings: SceneSettings())).map(\.lightning)
+        }
+        let early = HitEvent(time: 1, strength: first), late = HitEvent(time: 1 + 17.0 / 60, strength: second)
+
+        let pair = light([early, late])
+
+        #expect(flashPeaks(pair) == [61, 78])
+        #expect(pair[61] == light([early])[61])
+        #expect(pair[78] == light([late])[78])
+    }
+
+    @Test func aFourthFlashInASecondIsMerged() {
+        let kicks = [0, 25, 50, 59].map { HitEvent(time: 1 + Double($0) / 60, strength: 1) }
+
+        let director = SceneDirector(score: Score(duration: 5, kicks: kicks), settings: SceneSettings())
+
+        #expect(flashPeaks(states(director).map(\.lightning)) == [61, 86, 111])
+    }
+
+    @Test(arguments: 1...8 as ClosedRange<UInt64>)
+    func unevenDrumsAreSafe(seed: UInt64) {
+        var random = SeededRandom(seed: seed)
         var time = 0.0
         var kicks: [HitEvent] = []
         while time < 100 {
@@ -158,8 +182,30 @@ import simd
         #expect(states(short).count { $0.titleProgress >= 0 } == 14 * 60 + 1)
     }
 
+    @Test(arguments: [10.0, 13, 15, 20])
+    func shortSongsSeeTheWholeTitleOrNone(duration: Double) {
+        let director = SceneDirector(score: Score(duration: duration), settings: SceneSettings(title: "Slow Meridian"))
+        let progress = states(director).map(\.titleProgress).filter { $0 >= 0 }
+
+        if duration < 12 {
+            #expect(progress.isEmpty)
+            #expect(states(director).allSatisfy { $0.artistLevel == 0.5 })
+        } else {
+            #expect(progress.first == 0 && progress.last == 1)
+            #expect(progress.count == 14 * 60 + 1)
+        }
+    }
+
+    @Test(arguments: ["", "  "])
+    func artistStaysWithoutATitle(title: String) {
+        let director = SceneDirector(score: Score(duration: 100), settings: SceneSettings(title: title))
+
+        #expect(states(director).allSatisfy { $0.artistLevel == 0.5 })
+    }
+
     @Test func artistMakesWay() {
-        let director = SceneDirector(score: Score(duration: 300), settings: SceneSettings(artistStrength: 0.7))
+        let settings = SceneSettings(title: "Slow Meridian", artistStrength: 0.7)
+        let director = SceneDirector(score: Score(duration: 300), settings: settings)
         let midScreen = states(director).filter { $0.titleProgress > 0.25 && $0.titleProgress < 0.8 }
 
         #expect(!midScreen.isEmpty)
@@ -199,13 +245,26 @@ import simd
         expectSmooth(states.map(\.padRatios.z), step: 0.02)
     }
 
+    @Test(arguments: [
+        ([36, 43, 76], SIMD3<Float>(1, 1.4983, 2.5198)),
+        ([36, 67, 76], SIMD3<Float>(1, 2.5198, 2.9966)),
+        ([36, 67], SIMD3<Float>(1, 2, 2.9966)),
+        ([36, 60], SIMD3<Float>(1, 2, 4)),
+    ] as [([Double], SIMD3<Float>)])
+    func widePadChordsAreFoldedDown(pitches: [Double], ratios: SIMD3<Float>) {
+        let score = Score(duration: 10, pads: Array(repeating: PadFrame(level: 1, pitches: pitches), count: 100))
+
+        let director = SceneDirector(score: score, settings: SceneSettings())
+
+        #expect(simd_distance(director.state(frame: 8 * 60).padRatios, ratios) < 0.001)
+    }
+
     @Test func endsDark() {
         let director = SceneDirector(score: Score(duration: 30), settings: SceneSettings())
 
         #expect(director.frameCount == 33 * 60)
         #expect(director.state(frame: director.frameCount - 1).fade == 0)
-        #expect(director.state(frame: 0).fade == 0)
-        #expect(states(director)[60...(30 * 60)].allSatisfy { $0.fade == 1 })
+        #expect(states(director)[0...(30 * 60)].allSatisfy { $0.fade == 1 })
         expectSmooth(states(director).map(\.fade), step: 0.03)
     }
 
