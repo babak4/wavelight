@@ -13,6 +13,8 @@ final class FluidSimulation {
         /// Where it landed on the water.
         let place: SIMD2<Float>
         let colour: SIMD3<Float>
+        /// How much ink it carried, or for one without ink, how strong it was.
+        let amount: Float
         /// Whether it left ink, or only a ripple.
         let isInk: Bool
         /// Seconds of song time since it landed. A new drop is one step old after the step it lands on.
@@ -111,7 +113,7 @@ final class FluidSimulation {
                 var random = SeededRandom(seed: UInt64(bitPattern: Int64(frame)) &* 64 &+ UInt64(index))
                 add(drop, at: place, seed: Float((random.next() * 97).rounded(.down)), encoder: encoder)
             }
-            recentDrops.append(RecentDrop(place: place, colour: drop.colour, isInk: drop.isInk))
+            recentDrops.append(RecentDrop(place: place, colour: drop.colour, amount: drop.amount, isInk: drop.isInk))
         }
         recentDrops.removeFirst(max(recentDrops.count - Self.rememberedDrops, 0))
         for index in recentDrops.indices { recentDrops[index].age += Self.interval }
