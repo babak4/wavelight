@@ -89,9 +89,12 @@ import WaveTestSupport
     try TestSong.clicks(every: 1, count: 1).write(to: wav)
     try Data("an earlier export".utf8).write(to: out)
 
-    let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0)
+    let work = try temporaryFolder()
+    let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0, workingIn: work)
     try await writer.append(picture(.preview, grey: 0), frame: 0)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: work.path).contains("clicks.mp4"))
     writer.cancel()
+    #expect(!FileManager.default.fileExists(atPath: work.path))
 
     #expect(try Data(contentsOf: out) == Data("an earlier export".utf8))
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
@@ -185,8 +188,9 @@ import WaveTestSupport
     let wav = folder.appending(path: "clicks.wav"), out = folder.appending(path: "clicks.mp4")
     try TestSong.clicks(every: 1, count: 1).write(to: wav)
 
+    let work = try temporaryFolder()
     let task = Task {
-        let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0)
+        let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0, workingIn: work)
         for frame in 0..<120 {
             if frame == 60 { withUnsafeCurrentTask { $0?.cancel() } }
             try await writer.append(picture(.preview, grey: 0), frame: frame)
@@ -195,6 +199,7 @@ import WaveTestSupport
         try await writer.finish()
     }
     await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(!FileManager.default.fileExists(atPath: work.path))
     #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["clicks.wav"])
 }
 

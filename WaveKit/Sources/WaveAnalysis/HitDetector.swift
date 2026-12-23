@@ -7,7 +7,7 @@ import WaveCore
 /// of their kind in these samples.
 func detectHits(_ samples: [Float]) -> (kicks: [HitEvent], hits: [HitEvent]) {
     let found = hitRises(samples)
-    return (rateRises(found.kicks), rateRises(found.hits))
+    return (rateRises(found.kicks), rateHits(found.hits))
 }
 
 /// The bass drums alone, as `detectHits` finds them. Much quicker, as nothing has to be separated.
@@ -26,7 +26,7 @@ func hitRises(_ samples: [Float]) -> (kicks: [Rise], hits: [Rise]) {
 
 /// A sudden rise in the level of a band of frequencies.
 struct Rise: Sendable {
-    /// The frame at which the level climbs fastest, which is where the sound begins. A caller joining pieces
+    /// The frame at which the level climbs fastest, which is about where the sound begins. A caller joining pieces
     /// of a song adds where the piece begins.
     var frame: Int
     /// How far the level climbs.
@@ -69,6 +69,17 @@ func rateRises(_ rises: [Rise]) -> [HitEvent] {
     guard !sizes.isEmpty else { return [] }
     let strongest = sizes[(sizes.count - 1) * 9 / 10]
     return drums.map { HitEvent(time: Double($0.frame) * frameTime, strength: min($0.size / strongest, 1)) }
+}
+
+/// Seconds from the frame where the level of a hit climbs fastest to where the hit begins, on average. Each frame
+/// looks 21 ms ahead, so the climb is under way before the hit is reached: by 11 ms for a click, and by 4 to 6 ms
+/// for a sound that lasts or takes a few milliseconds to start. This is midway for all of those, wherever they
+/// fall between two frames. Bass drums and notes have no such common lead: how each starts matters more.
+private let hitLead = 0.0075
+
+/// The events for the other hits of a song, as `rateRises` gives them, at the times they begin.
+func rateHits(_ rises: [Rise]) -> [HitEvent] {
+    rateRises(rises).map { HitEvent(time: $0.time + hitLead, strength: $0.strength) }
 }
 
 // MARK: - Bass drums

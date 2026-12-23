@@ -165,6 +165,29 @@ func findsOtherSortsOfKick(from: Double, to: Double, sweep: Double, decay: Doubl
     #expect(found.extra == 0)
 }
 
+/// Clicks, and noise that dies away over 20 to 300 ms, starting at once or over 5 ms, wherever they fall between
+/// the frames of the spectrogram. The picture for each is then drawn no more than half a frame out.
+@Test(arguments: [(0.002, 0.0), (0.02, 0), (0.08, 0), (0.3, 0), (0.08, 0.005)])
+func timesHitsToWithinHalfAFrame(length: Double, attack: Double) throws {
+    var random = SeededRandom(seed: 9)
+    let burst = (0..<Int((length + attack) * 48_000)).map { index -> Float in
+        let time = Double(index) / 48_000
+        let level = time < attack ? time / attack : exp(-6.9 * (time - attack) / length)
+        return Float(0.5 * level * (random.next() * 2 - 1))
+    }
+    for offset in stride(from: 0, to: 480, by: 60) {
+        var samples = [Float](repeating: 0, count: 48_000 * 3)
+        let starts = [24_000, 60_000, 96_000].map { $0 + offset }
+        for start in starts { samples.replaceSubrange(start..<start + burst.count, with: burst) }
+
+        let found = detectHits(samples).hits.map(\.time)
+        try #require(found.count == starts.count)
+        for (time, start) in zip(found, starts) {
+            #expect(abs(time - Double(start) / 48_000) < 1.0 / 120, "offset: \(offset)")
+        }
+    }
+}
+
 @Test func quietHissMakesNothing() {
     var random = SeededRandom(seed: 4)
     let hiss = (0..<48_000 * 10).map { _ in Float(random.next() * 2 - 1) * 0.0055 }

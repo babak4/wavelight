@@ -75,13 +75,14 @@ public final class VideoWriter: @unchecked Sendable {
 
     /// `tail` is the seconds of silence after the song. The destination may not be the song itself.
     public convenience init(to destination: URL, size: VideoSize, song: URL, tail: Double) throws {
-        guard !isSameFile(destination, song) else {
-            throw ExportError.failed("The video cannot take the place of the song it is made from.")
-        }
-        // A folder on the destination's disk, so that the finished file can be moved there in one step.
-        let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                                 appropriateFor: destination, create: true)
-        try self.init(to: destination, size: size, song: song, tail: tail, workingIn: folder)
+        try self.init(to: destination, size: size, song: song, tail: tail,
+                      workingIn: Self.temporaryFolder(for: destination))
+    }
+
+    /// A new folder on the destination's disk, so that the finished file can be moved there in one step.
+    @Sendable static func temporaryFolder(for destination: URL) throws -> URL {
+        try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                    appropriateFor: destination, create: true)
     }
 
     /// Writes in `folder`, which it removes in the end, whatever happens.
@@ -89,6 +90,9 @@ public final class VideoWriter: @unchecked Sendable {
         self.destination = destination
         temporary = folder.appending(path: destination.lastPathComponent)
         do {
+            guard !isSameFile(destination, song) else {
+                throw ExportError.failed("The video cannot take the place of the song it is made from.")
+            }
             self.song = try SongReader(url: song, channels: 2)
             writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
         } catch {

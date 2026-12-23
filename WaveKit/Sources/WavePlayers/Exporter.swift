@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreVideo
 import Metal
+import OSLog
 import WaveAnalysis
 import WaveCore
 import WaveScene
@@ -20,18 +21,21 @@ public struct Exporter: Sendable {
 
     private let freeSpace: @Sendable (URL) throws -> Int64?
     private let makeRenderer: @Sendable (any MTLDevice) throws -> SceneRenderer
+    private let makeFolder: @Sendable (URL) throws -> URL
 
     public init() {
         self.init(freeSpace: Self.freeSpace)
     }
 
-    /// Tests say how much space is free, and make renderers that fail.
+    /// Tests say how much space is free, make renderers that fail, and choose where the unfinished file is kept.
     init(freeSpace: @escaping @Sendable (URL) throws -> Int64? = Self.freeSpace,
          makeRenderer: @escaping @Sendable (any MTLDevice) throws -> SceneRenderer = {
              try SceneRenderer(device: $0)
-         }) {
+         },
+         makeFolder: @escaping @Sendable (URL) throws -> URL = VideoWriter.temporaryFolder) {
         self.freeSpace = freeSpace
         self.makeRenderer = makeRenderer
+        self.makeFolder = makeFolder
     }
 
     /// Writes the video, with 3 s of silence for the picture to fade in after the song. Any older file is replaced,
@@ -60,7 +64,8 @@ public struct Exporter: Sendable {
     private func write(_ director: SceneDirector, song: SongFile, settings: SceneSettings, size: VideoSize,
                        to destination: URL, progress: @Sendable (Double) -> Void) async throws {
         let maker = try PictureMaker(size: size, makeRenderer: makeRenderer)
-        let writer = try VideoWriter(to: destination, size: size, song: song.url, tail: SceneDirector.tail)
+        let writer = try VideoWriter(to: destination, size: size, song: song.url, tail: SceneDirector.tail,
+                                     workingIn: makeFolder(destination))
         defer { writer.cancel() }
         var meter = ProgressMeter()
         meter.show(0, to: progress)
@@ -117,15 +122,30 @@ public struct Exporter: Sendable {
             return ExportError.notEnoughSpace(needed: needed)
         case let error as CocoaError where error.code == .fileWriteOutOfSpace:
             return ExportError.notEnoughSpace(needed: needed)
+        case let error as POSIXError where error.code == .ENOSPC:
+            return ExportError.notEnoughSpace(needed: needed)
         case is SongError:
             return ExportError.failed("The song can no longer be read.")
         case PictureError.notDrawn(let cause):
-            return ExportError.failed("The picture could not be drawn. \(cause.localizedDescription)")
+            // Metal's own descriptions are full of codes, so they are only logged.
+            log.error("Drawing failed: \(cause, privacy: .public)")
+            return ExportError.failed("The graphics processor could not draw the picture. Closing other apps may help.")
         default:
-            return ExportError.failed(error.localizedDescription)
+            log.error("Writing failed: \(error, privacy: .public)")
+            return ExportError.failed(readable(error) ?? "The video could not be written.")
         }
     }
+
+    /// The system's description of an error, if it is a sentence for the user. For errors that it knows nothing of,
+    /// it makes one up from the name of their kind and a number.
+    private static func readable(_ error: any Error) -> String? {
+        let domain = (error as NSError).domain, description = error.localizedDescription
+        let areDescribed = [NSCocoaErrorDomain, NSURLErrorDomain, AVFoundationErrorDomain]
+        return areDescribed.contains(domain) && !description.contains(domain) ? description : nil
+    }
 }
+
+private let log = Logger(subsystem: "Wavelight", category: "Export")
 
 private enum PictureError: Error {
     case notDrawn(any Error)

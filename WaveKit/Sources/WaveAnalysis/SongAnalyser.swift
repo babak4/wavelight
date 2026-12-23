@@ -122,7 +122,7 @@ private func score(of blocks: [Findings], duration: Double) -> Score {
         duration: duration,
         notes: rateNotes(distinct(notes.sorted { $0.time < $1.time })).sorted { $0.time < $1.time },
         kicks: rateRises(joined(\.kicks)),
-        hits: rateRises(joined(\.hits)),
+        hits: rateHits(joined(\.hits)),
         pads: ratePads(blocks.flatMap(\.pads), loud: loudMeanSquare(meanSquares)),
         loudness: rateLoudness(meanSquares))
 }

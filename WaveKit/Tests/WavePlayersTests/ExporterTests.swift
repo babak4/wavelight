@@ -70,8 +70,8 @@ import WaveTestSupport
             let rises = near.map { (time: $1.time, rise: $1.values[index] - $0.values[index]) }
             let light = try #require(rises.max { $0.rise < $1.rise })
             #expect(light.rise > 0.01, "no light for the click at \(click)")
-            // In frames. One is allowed, however the division comes out.
-            #expect(abs(light.time - click) * 60 <= 1.001, "light at \(light.time), click at \(click)")
+            // On the frame nearest the click. The spec allows one either way.
+            #expect(abs(light.time - click) * 60 <= 0.5, "light at \(light.time), click at \(click)")
             // The export adds nothing to what the analysis is out by.
             #expect(Int((light.time * 60).rounded()) == drops[index].frame)
         }
@@ -112,11 +112,20 @@ import WaveTestSupport
         let bench = try await Bench(.sequence(seconds: 20))
         try Data("an earlier export".utf8).write(to: bench.out)
         let cancelled = Mutex<ContinuousClock.Instant?>(nil)
+        let work = bench.folder.appending(path: "work")
+        let exporter = Exporter(makeFolder: { _ in
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+            return work
+        })
+        @Sendable func partialFiles() -> [String] {
+            (try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []
+        }
 
         let task = Task {
-            try await Exporter().export(song: bench.song, score: busyScore(duration: 20), settings: SceneSettings(),
+            try await exporter.export(song: bench.song, score: busyScore(duration: 20), settings: SceneSettings(),
                                         size: .preview, to: bench.out) { progress in
                 guard progress >= 0.5 else { return }
+                #expect(partialFiles().contains("out.mp4"))
                 cancelled.withLock { $0 = $0 ?? .now }
                 withUnsafeCurrentTask { $0?.cancel() }
             }
@@ -126,12 +135,13 @@ import WaveTestSupport
         let start = try #require(cancelled.withLock { $0 })
         #expect(ContinuousClock.now - start < .seconds(1))
         #expect(try Data(contentsOf: bench.out) == Data("an earlier export".utf8))
+        // The unfinished file has gone, and its folder with it.
         #expect(try bench.files == ["out.mp4", "song.wav"])
 
         // And with no older file.
         try FileManager.default.removeItem(at: bench.out)
         let another = Task {
-            try await Exporter().export(song: bench.song, score: busyScore(duration: 20), settings: SceneSettings(),
+            try await exporter.export(song: bench.song, score: busyScore(duration: 20), settings: SceneSettings(),
                                         size: .preview, to: bench.out) { progress in
                 if progress > 0 { withUnsafeCurrentTask { $0?.cancel() } }
             }
@@ -177,11 +187,48 @@ import WaveTestSupport
             try await exporter.export(song: bench.song, score: busyScore(duration: 2), settings: SceneSettings(),
                                       size: .preview, to: bench.out) { _ in }
         }
-        guard case .failed = error else {
+        guard case .failed(let reason) = error else {
             Issue.record("\(String(describing: error))")
             return
         }
+        #expect(reason == "The graphics processor could not draw the picture. Closing other apps may help.")
         #expect(try bench.files == ["song.wav"])
+    }
+
+    /// However the system says that the disk filled up along the way.
+    @Test(arguments: [AVError(.diskFull), CocoaError(.fileWriteOutOfSpace), POSIXError(.ENOSPC)] as [any Error])
+    func saysWhenTheDiskFillsUp(cause: any Error) async throws {
+        guard case .notEnoughSpace(let needed) = try await failure(causedBy: cause) else {
+            Issue.record("Not put down to the disk: \(cause)")
+            return
+        }
+        #expect(needed > 0)
+    }
+
+    /// Errors that the system has no words for would otherwise show their type or a number.
+    @Test(arguments: [
+        UnknownError(), NSError(domain: NSOSStatusErrorDomain, code: -12143), POSIXError(.EIO),
+        NSError(domain: AVFoundationErrorDomain, code: -1), CocoaError(.fileWriteNoPermission), SongError.unreadable,
+    ] as [any Error])
+    func givesReasonsInPlainWords(cause: any Error) async throws {
+        guard case .failed(let reason) = try await failure(causedBy: cause) else {
+            Issue.record("Not a failure: \(cause)")
+            return
+        }
+        #expect(reason.hasSuffix("."))
+        #expect(!reason.contains("rror") && !reason.contains(/[0-9]/), "\(reason)")
+    }
+
+    private struct UnknownError: Error {}
+
+    /// What an export throws when something in it throws `cause`.
+    private func failure(causedBy cause: any Error) async throws -> ExportError? {
+        let bench = try await Bench(.sequence(seconds: 1))
+        let exporter = Exporter(makeFolder: { _ in throw cause })
+        return await #expect(throws: ExportError.self) {
+            try await exporter.export(song: bench.song, score: busyScore(duration: 1), settings: SceneSettings(),
+                                      size: .preview, to: bench.out) { _ in }
+        }
     }
 
     @Test func keepsTheMacAwake() async throws {
