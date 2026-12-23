@@ -27,14 +27,16 @@ where to find it.
 
 - New settings: album name and SoundCloud address. The album is filled in from the file's tag if it has one. Otherwise
   both keep what was last typed; another song's tag is never kept.
-- Song name, artist, album and address, in that order, centred, in the chosen font. The song name is largest.
+- Song name, artist, album and address, in that order, centred, in the chosen font. The song name is largest, unless it is
+  so long (about 55 letters) that it must be made smaller to fit. **[call]**
 - The address shows without `https://`, `www.`, a closing slash, or what follows a `?`. **[call]**
 - An empty field leaves out its line, and the rest close up.
 - The video runs 8 s past the music. 0-3 s: the picture fades to black while the credits fade in. 3-7 s: the credits
   stay. 7-8 s: they fade out.
 - With all four empty, it ends as it did: 3 s, and no credits.
 - Live playback and the exported video both show them.
-- The faint artist name on the water goes as the credits come. **[call]**
+- The faint artist name on the water goes over the song's last second, so that it is gone before the credits come: the
+  two would overlap. **[call]**
 
 ## Non-goals
 

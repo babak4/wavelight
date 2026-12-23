@@ -6,6 +6,8 @@ Wavelight: a native Mac app (Swift, Metal, AVFoundation; macOS 15+, arm64 only) 
 - Spec: `docs/superpowers/specs/2026-12-22-wavelight-design.md`
 - Later spec: `docs/superpowers/specs/2026-12-23-live-waveform-and-note-columns-design.md`. It changes sections 5, 7 and
   10; where they disagree, it wins, over the mockup too.
+- Latest spec: `docs/superpowers/specs/2026-12-23-blown-waves-and-credits-design.md` (earlier waves blown into the
+  horizon, closing credits). It wins over both.
 - Approved mockup: `docs/superpowers/specs/reference/night-sea-mockup.html` (very long base64 lines near the top; skip
   lines over 5000 characters when reading it)
 - Measurements: `docs/measurements.md`
