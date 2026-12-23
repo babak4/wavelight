@@ -12,7 +12,7 @@ public struct Waveform: Codable, Equatable, Sendable {
     private static let slope = 30
 
     public let samples: [Int16]
-    /// The level that shows as full height, the same throughout the song.
+    /// The level of the song's loud parts, which shows as all but full height: the same throughout the song.
     private let full: Float
 
     /// Only the samples are saved: the rest is worked out from them again.
@@ -23,12 +23,12 @@ public struct Waveform: Codable, Equatable, Sendable {
     public init(samples: [Int16] = []) {
         self.samples = samples
         // The loud parts of the song: all but the top twentieth of the peaks of each 0.1 s are lower. Never
-        // less than -60 dB, so that next to nothing is not made much of.
+        // less than -54 dB, so that next to nothing is not made much of.
         let length = Self.rate / 10
         let peaks = stride(from: 0, to: samples.count, by: length).map { start in
             samples[start..<min(start + length, samples.count)].reduce(0) { max($0, abs(Int($1))) }
         }.sorted()
-        full = Float(max(peaks.isEmpty ? 0 : peaks[(peaks.count - 1) * 19 / 20], 33))
+        full = Float(max(peaks.isEmpty ? 0 : peaks[(peaks.count - 1) * 19 / 20], 66))
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,7 +36,8 @@ public struct Waveform: Codable, Equatable, Sendable {
         self.init(samples: try values.decode([Int16].self, forKey: .samples))
     }
 
-    /// The sound around a time, -1...1, lined up on a rising wave.
+    /// The sound around a time, -1...1, lined up on a rising wave. It is shown twice as strong as it is against
+    /// the loud parts, and what is louder still is held just under 1.
     public func window(at time: Double) -> [Float] {
         let start = lineUp(near: Int((time * Double(Self.rate)).rounded())) - Double(Self.windowCount / 2)
         // Every point is the same fraction `t` past a sample, so each takes the same share of the two samples
@@ -52,7 +53,7 @@ public struct Waveform: Codable, Equatable, Sendable {
         return (first..<first + Self.windowCount).map { index in
             let before = weights.0 * Float(sample(index - 1)) + weights.1 * Float(sample(index))
             let after = weights.2 * Float(sample(index + 1)) + weights.3 * Float(sample(index + 2))
-            return tanh((before + after) / full)
+            return tanh(2 * (before + after) / full)
         }
     }
 

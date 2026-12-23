@@ -178,11 +178,11 @@ import WaveCore
         // It moves 1.62 widths of the picture in all, at a constant speed.
         #expect(early.centre.x > 0.75)
         #expect(late.centre.x < 0.25)
-        // At full loudness it glides 0.225 above the horizon.
-        #expect(abs(middle.centre.y - (1 - 0.825)) < 0.03, "\(middle)")
+        // At full loudness it glides 0.245 above the horizon.
+        #expect(abs(middle.centre.y - (1 - 0.845)) < 0.03, "\(middle)")
     }
 
-    @Test(arguments: [(0, 0.155), (1, 0.225)] as [(Float, Double)])
+    @Test(arguments: [(0, 0.215), (1, 0.245)] as [(Float, Double)])
     func titleRisesWithLoudnessAndNotWithTheWaves(loudness: Float, aboveHorizon: Double) throws {
         let stage = try Stage()
         func height(waves: [Float], progress: Float) throws -> Double {
@@ -199,7 +199,7 @@ import WaveCore
         }
 
         #expect(heights.max()! - heights.min()! < 0.01, "\(heights)")
-        #expect(heights.allSatisfy { abs($0 - aboveHorizon) < 0.015 }, "\(heights)")
+        #expect(heights.allSatisfy { abs($0 - aboveHorizon) < 0.01 }, "\(heights)")
     }
 
     @Test func titleReflectsInTheWater() throws {
@@ -211,7 +211,7 @@ import WaveCore
             .area(changedFrom: stage.show(bare), rows: 0.4..<1)
 
         // The horizon is 0.4 of the way down, and the title as far above it as its reflection is below.
-        #expect(abs(try #require(area).centre.y - (1 - 0.375)) < 0.04, "\(String(describing: area))")
+        #expect(abs(try #require(area).centre.y - (1 - 0.355)) < 0.04, "\(String(describing: area))")
     }
 
     @Test func artistRestsOnTheWaterAtTheCentre() throws {

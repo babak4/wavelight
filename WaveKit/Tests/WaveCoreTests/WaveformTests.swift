@@ -26,7 +26,7 @@ private func tone(_ hertz: Double, level: Double, seconds: Double = 2) -> Wavefo
 @Test func scalesToTheSong() {
     let quiet = tone(110, level: 0.05).window(at: 1).max()!, loud = tone(110, level: 0.9).window(at: 1).max()!
     #expect(abs(quiet - loud) < 0.02 && loud > 0.7 && loud <= 1)
-    // Far below -60 dB there is next to nothing to see.
+    // Far below -54 dB there is next to nothing to see.
     #expect(tone(110, level: 0.0001).window(at: 1).max()! < 0.15)
 }
 
@@ -36,6 +36,10 @@ private func tone(_ hertz: Double, level: Double, seconds: Double = 2) -> Wavefo
     #expect(wave.window(at: 10) == [Float](repeating: 0, count: 240))
     #expect(wave.window(at: 0).count == 240 && wave.window(at: 2).count == 240)
     #expect(Waveform().window(at: 0) == [Float](repeating: 0, count: 240))
+}
+
+@Test func loudPartsStandTall() {
+    #expect(tone(110, level: 0.5).window(at: 1).max()! > 0.9)
 }
 
 /// Full level is the song's, not the window's, so a quiet passage shows small.

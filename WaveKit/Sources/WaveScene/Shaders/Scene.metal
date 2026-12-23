@@ -103,7 +103,8 @@ static float3 waveLines(float2 p, constant Scene &scene, constant float *waves) 
         // Measured square to the line, so that it is as thick where it is steep as where it is flat.
         float slope = 0.09 * (dot(slopes, near) * (wavePoints - 1) * reach + value * reachSlope) / aspect;
         float away = abs(p.y - height) / sqrt(1 + slope * slope);
-        float light = exp(-away * away * 220000) * 0.85 + exp(-away * 46) * 0.10;
+        // The glow goes by the height alone: measured square to a steep part, it would reach in long streaks.
+        float light = exp(-away * away * 220000) * 0.85 + exp(-abs(p.y - height) * 46) * 0.10;
         colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), line / 3.0) * light * waveStrengths[line];
     }
     return colour * (0.35 + 0.65 * scene.loudness);
@@ -138,7 +139,7 @@ static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     const float width = 0.62;
     // From just off the right edge to just off the left.
     float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress),
-                           horizon + 0.155 + 0.07 * scene.loudness);
+                           horizon + 0.215 + 0.03 * scene.loudness);
     // The glow is a mip level 128 texels wide.
     float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
         + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;

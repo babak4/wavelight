@@ -25,7 +25,9 @@ import WaveCore
             let height = calm.brightestHeight(at: x, between: 0.6..<0.8)
             #expect(abs(height - 0.7) < 0.01, "\(height) at \(x)")
         }
-        let waving = stage.show(FrameState(waves: sineWaves, loudness: 1))
+        // The lines from before are upside down, each less high than the last, so that none lies on another.
+        let echoes = [-1, -2.0 / 3, -1.0 / 3].flatMap { height in sineWindow.map { $0 * Float(height) } }
+        let waving = stage.show(FrameState(waves: sineWindow + echoes, loudness: 1))
         #expect(waving.brightestHeight(at: peak, between: 0.6..<0.8) > 0.75)
         #expect(waving.brightestHeight(at: dip, between: 0.6..<0.8) < 0.66)
     }
@@ -242,8 +244,10 @@ import WaveCore
 
 // MARK: - Helpers
 
-/// A sine of full height, five cycles across the picture, the same on all four lines.
-let sineWaves: [Float] = (0..<4).flatMap { _ in (0..<240).map { sin(2 * .pi * 5 * Float($0) / 239) } }
+/// A window of a sine of full height, five cycles across the picture.
+let sineWindow: [Float] = (0..<240).map { sin(2 * .pi * 5 * Float($0) / 239) }
+/// The same on all four lines.
+let sineWaves: [Float] = (0..<4).flatMap { _ in sineWindow }
 
 /// Notes, bass drums, other hits and a steady tone, for 12 seconds.
 let busySong = Score(
