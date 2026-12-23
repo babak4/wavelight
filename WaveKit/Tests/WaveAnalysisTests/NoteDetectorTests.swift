@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 import Testing
 import WaveCore
@@ -27,6 +28,31 @@ private func addTone(_ pitch: Double, at time: Double, length: Double, level: Fl
         var wave = 0.0
         for harmonic in 1...4 { wave += sin(2 * .pi * frequency * Double(harmonic) * t) / Double(harmonic * harmonic) }
         samples[start + index] += level * Float(envelope * wave)
+    }
+}
+
+/// `samples` with a reverb that dies away over a second.
+private func reverberant(_ samples: [Float], _ amount: Float) -> [Float] {
+    var random = SeededRandom(seed: 9)
+    var wet = samples
+    for _ in 0..<300 {
+        let delay = 480 + Int(random.next() * 57_600)
+        let gain = amount * Float(random.next() * 2 - 1) * exp(-Float(delay) / 19_200) / 6
+        vDSP.add(wet[delay...], vDSP.multiply(gain, samples[..<(samples.count - delay)]), result: &wet[delay...])
+    }
+    return wet
+}
+
+/// Bass drums that fall to 55 Hz and ring on, distorted the more the higher `drive` is.
+private func addKicks(at times: [Double], drive: Double, to samples: inout [Float]) {
+    for time in times {
+        var phase = 0.0
+        for index in 0..<16_800 {
+            let t = Double(index) / 48_000
+            phase += (55 + 105 * exp(-t / 0.02)) / 48_000
+            let wave = tanh(drive * sin(2 * .pi * phase)) / tanh(drive)
+            samples[Int(time * 48_000) + index] += Float(0.6 * wave * exp(-6 * t) * min(Double(16_800 - index) / 480, 1))
+        }
     }
 }
 
@@ -83,6 +109,28 @@ func findsAMelodyOverAHeldChord(level: Float) {
     #expect(heard.count >= 14)
 }
 
+/// Sequencers repeat notes. Each is a note, though the last still sounds in the reverb or in a held chord.
+@Test(arguments: [[69.0], [60, 63, 67]], [(reverb: Float(0.15), chord: Float(0)), (0.3, 0), (0.6, 0), (0.3, 0.05)])
+func findsRepeatedNotes(pitches: [Double], under: (reverb: Float, chord: Float)) {
+    var samples = [Float](repeating: 0, count: 48_000 * 12)
+    let times = (0..<16).map { 2 + 0.5 * Double($0) }
+    for time in times {
+        for pitch in pitches { addTone(pitch, at: time, length: 0.4, level: 0.15, attack: 0.005, to: &samples) }
+    }
+    samples = reverberant(samples, under.reverb)
+    if under.chord > 0 {
+        for pitch in [48.0, 55, 60, 63, 67] { addTone(pitch, at: 0, length: 12, level: under.chord, attack: 0.5, to: &samples) }
+    }
+    let found = shown(detectNotes(samples))
+    func isPlayed(_ note: NoteEvent, _ time: Double, _ pitch: Double) -> Bool {
+        abs(note.time - time) <= 0.03 && abs(note.pitch - pitch) <= 1
+    }
+    for pitch in pitches {
+        #expect(times.filter { time in found.contains { isPlayed($0, time, pitch) } }.count >= 14)
+    }
+    #expect(found.filter { note in !times.contains { time in pitches.contains { isPlayed(note, time, $0) } } }.count <= 2)
+}
+
 /// Arpeggio, bass, kicks, held chords and hats together: notes must be at the right time and pitch.
 @Test func findsTheRightNotesInAFullMix() {
     let song = TestSong.fullMix()
@@ -117,6 +165,50 @@ func findsAMelodyOverAHeldChord(level: Float) {
     #expect(times.count == 35)
     #expect(heard.count >= 28)
     #expect(found.count - heard.count <= 3)
+}
+
+/// The softer waves, which a drum's own tone is like, from a semitone away from the tone the drum falls to.
+@Test(arguments: [34.0, 38, 45], [1, 3, 5])
+func findsASoftBassStruckWithEveryKick(pitch: Double, partials: Int) {
+    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    let times = (0..<35).map { 0.3 + 0.55 * Double($0) }
+    addKicks(at: times, drive: 1, to: &samples)
+    let frequency = 440 * pow(2, (pitch - 69) / 12)
+    for time in times {
+        for index in 0..<12_000 {
+            let t = Double(index) / 48_000
+            // A sine, a triangle wave, and a sawtooth wave with its top taken off.
+            let wave = switch partials {
+            case 1: sin(2 * .pi * frequency * t)
+            case 3: sin(2 * .pi * frequency * t) - sin(6 * .pi * frequency * t) / 9
+            default: (1...5).reduce(0) { $0 + sin(2 * .pi * frequency * Double($1) * t) / Double($1 * $1) }
+            }
+            samples[Int(time * 48_000) + index] += Float(0.15 * wave * min(t / 0.005, 1) * min((0.25 - t) / 0.02, 1) * exp(-8 * t))
+        }
+    }
+    let found = shown(detectNotes(samples))
+    let heard = times.filter { time in found.contains { abs($0.time - time) <= 0.03 && abs($0.pitch - pitch) <= 1 } }
+    #expect(heard.count >= 28)
+}
+
+/// A distorted drum has overtones, as a note has.
+@Test(arguments: [1.0, 3, 5]) func aDistortedBassDrumIsNotANote(drive: Double) {
+    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    addKicks(at: (0..<34).map { 0.3 + 0.566 * Double($0) }, drive: drive, to: &samples)
+    #expect(shown(detectNotes(samples)).count <= 3)
+}
+
+/// The same few notes on every beat are not part of the drum either.
+@Test(arguments: [[45.0, 57, 52, 57], [57, 64, 60, 69]]) func findsAPatternThatRepeatsWithTheKick(pattern: [Double]) {
+    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    let step = 0.142
+    addKicks(at: (0..<33).map { 0.3 + 4 * step * Double($0) }, drive: 1, to: &samples)
+    let played = (0..<132).map { (time: 0.3 + step * Double($0), pitch: pattern[$0 % 4]) }
+    for note in played { addTone(note.pitch, at: note.time, length: 0.12, level: 0.15, attack: 0.004, to: &samples) }
+    let found = shown(detectNotes(samples))
+    let heard = played.filter { note in found.contains { abs($0.time - note.time) <= 0.03 && abs($0.pitch - note.pitch) <= 1 } }
+    #expect(heard.count >= 119)
+    #expect(Double(found.count - heard.count) < 0.12 * Double(found.count))
 }
 
 /// Their sweeps pass through the pitches of low notes.

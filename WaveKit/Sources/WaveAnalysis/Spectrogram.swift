@@ -37,6 +37,25 @@ final class Transform: Sendable {
 
     deinit { vDSP_destroy_fftsetup(setup) }
 
+    /// Twice each sum of the transform of `piece`, from 0 Hz up to just below half the sample rate.
+    /// `piece` holds `size` samples.
+    func values(of piece: [Float]) -> (real: [Float], imaginary: [Float]) {
+        let half = size / 2
+        var real = [Float](repeating: 0, count: half), imaginary = real
+        real.withUnsafeMutableBufferPointer { real in
+            imaginary.withUnsafeMutableBufferPointer { imaginary in
+                var split = DSPSplitComplex(realp: real.baseAddress!, imagp: imaginary.baseAddress!)
+                piece.withUnsafeBytes {
+                    vDSP_ctoz($0.bindMemory(to: DSPComplex.self).baseAddress!, 2, &split, 1, vDSP_Length(half))
+                }
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+            }
+        }
+        // The real value of the highest is packed here.
+        imaginary[0] = 0
+        return (real, imaginary)
+    }
+
     /// Twice the magnitude of each sum of the transform of `piece`, from 0 Hz up to half the sample rate.
     /// `piece` holds `size` samples.
     func magnitudes(of piece: [Float]) -> [Float] {
