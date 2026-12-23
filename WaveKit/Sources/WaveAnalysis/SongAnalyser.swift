@@ -67,6 +67,7 @@ private struct Findings: Sendable {
     var kicks, hits: [Rise]
     var pads: [PadFrame]
     var meanSquares: [Float]
+    var waveform: [Int16]
 }
 
 private func findings(in samples: [Float], isFirst: Bool, isLast: Bool) throws -> Findings {
@@ -84,16 +85,19 @@ private func findings(in samples: [Float], isFirst: Bool, isLast: Bool) throws -
     try Task.checkCancellation()
     let pads = padFrames(samples)
     let meanSquares = meanSquares(samples)
+    let waveform = reducedWaveform(samples)
 
     // Hits are found in exactly the same frames by both blocks, and the curves have the same entries.
     let frames = part(step: hopSamples), entries = part(step: curveStep).clamped(to: pads.indices)
+    let sound = part(step: waveformStep).clamped(to: waveform.indices)
     let from = isFirst ? 0 : cutIn, to = isLast ? .infinity : blockSeconds - cutIn + noteLeeway
     return Findings(
         notes: notes.filter { $0.time >= from && $0.time < to },
         kicks: drums.kicks.filter { frames.contains($0.frame) },
         hits: drums.hits.filter { frames.contains($0.frame) },
         pads: Array(pads[entries]),
-        meanSquares: Array(meanSquares[entries]))
+        meanSquares: Array(meanSquares[entries]),
+        waveform: Array(waveform[sound]))
 }
 
 /// Joins the blocks and rates everything against the whole song.
@@ -124,5 +128,6 @@ private func score(of blocks: [Findings], duration: Double) -> Score {
         kicks: rateRises(joined(\.kicks)),
         hits: rateHits(joined(\.hits)),
         pads: ratePads(blocks.flatMap(\.pads), loud: loudMeanSquare(meanSquares)),
-        loudness: rateLoudness(meanSquares))
+        loudness: rateLoudness(meanSquares),
+        waveform: Waveform(samples: blocks.flatMap(\.waveform)))
 }

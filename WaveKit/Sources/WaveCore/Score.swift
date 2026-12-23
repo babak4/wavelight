@@ -56,6 +56,7 @@ public struct Score: Codable, Equatable, Sendable {
     public var pads: [PadFrame]
     /// One entry per 0.1 s, starting at time 0.
     public var loudness: [Float]
+    public var waveform: Waveform
 
     public init(
         duration: Double,
@@ -63,7 +64,8 @@ public struct Score: Codable, Equatable, Sendable {
         kicks: [HitEvent] = [],
         hits: [HitEvent] = [],
         pads: [PadFrame] = [],
-        loudness: [Float] = []
+        loudness: [Float] = [],
+        waveform: Waveform = Waveform()
     ) {
         self.duration = duration
         self.notes = notes
@@ -71,6 +73,7 @@ public struct Score: Codable, Equatable, Sendable {
         self.hits = hits
         self.pads = pads
         self.loudness = loudness
+        self.waveform = waveform
     }
 
     /// The level is interpolated; the pitches are those of the nearer entry, because

@@ -123,6 +123,29 @@ func hearsAChordVoicedAcrossOctaves(chord: [Double]) {
     #expect(score.pads.count == 700 && score.loudness.count == 700)
 }
 
+/// The reduced sound of a song of several blocks is that of the song reduced whole.
+@Test func keepsTheWaveform() async throws {
+    let song = TestSong.sequence(seconds: 70)
+    let kept = try await analyse(song).waveform.samples
+    #expect(abs(kept.count - 70 * 6000) <= 1)
+    let whole = reducedWaveform(song.samples)
+    #expect(abs(kept.count - whole.count) <= 1)
+    let apart = zip(kept, whole).map { abs(Int($0) - Int($1)) }.max() ?? .max
+    #expect(apart <= 1)
+}
+
+/// What is too high to be kept is taken out first, rather than left to fold down into what is.
+@Test func reducingDropsHighSounds() {
+    /// The most that a second of a full-level sine reaches once reduced, away from its two ends. It starts at
+    /// a crest: every 8th sample of a 1 kHz sine that starts from nothing misses them all.
+    func peak(_ hertz: Double) -> Int {
+        let sine = (0..<48_000).map { Float(cos(2 * .pi * hertz * Double($0) / 48_000)) }
+        return reducedWaveform(sine).dropFirst(100).dropLast(100).map { abs(Int($0)) }.max() ?? 0
+    }
+    #expect(abs(Double(peak(1000)) - 32767) < 0.02 * 32767)
+    #expect(Double(peak(5000)) < 0.01 * 32767)
+}
+
 /// A quiet stretch is weighed against the whole song, not against itself.
 @Test func faintClicksInAQuietStretchAreNotStrongHits() async throws {
     let loud = TestSong.clicks(every: 0.5, count: 80)
