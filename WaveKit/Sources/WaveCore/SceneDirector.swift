@@ -87,9 +87,9 @@ public struct SceneDirector: Sendable {
 
     public let frameCount: Int
     private let duration: Double
-    private let artistStrength: Float
+    private var artistStrength: Float = 0
     private let title: TitleSchedule
-    private let hasTitle: Bool
+    private var hasTitle = false
     // Worked out in advance, as each depends on what came before it.
     private let drops: [[Drop]]
     private let lightning: [Float]
@@ -100,9 +100,7 @@ public struct SceneDirector: Sendable {
     public init(score: Score, settings: SceneSettings) {
         duration = score.duration
         frameCount = Int(((score.duration + Self.tail) * Double(framesPerSecond)).rounded())
-        artistStrength = Float(settings.artistStrength)
         title = TitleSchedule(duration: score.duration)
-        hasTitle = !settings.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         let seed = Self.seed(of: score)
         var drops = [[Drop]](repeating: [], count: frameCount)
@@ -111,6 +109,14 @@ public struct SceneDirector: Sendable {
         self.drops = drops
         (lightning, lightningPlaces) = Self.lightning(score, frameCount: frameCount, seed: seed &+ 2)
         (padLevels, padRatios, loudness) = Self.curves(score, frameCount: frameCount)
+        updateText(settings: settings)
+    }
+
+    /// Takes up the artist strength, and whether there is a title, without working out the rest of the picture
+    /// again.
+    public mutating func updateText(settings: SceneSettings) {
+        artistStrength = Float(settings.artistStrength)
+        hasTitle = !settings.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// The instructions for a frame. Frames may be asked for in any order.

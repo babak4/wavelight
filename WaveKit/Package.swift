@@ -17,8 +17,8 @@ let package = Package(
         .target(name: "WaveAnalysis", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveAnalysisTests", dependencies: ["WaveAnalysis", "WaveTestSupport"],
                     resources: [.copy("Fixtures")]),
-        // Copied as text, not compiled: the shaders are compiled at launch.
-        .target(name: "WaveScene", dependencies: ["WaveCore"], resources: [.copy("Shaders")]),
+        // The shaders are copied as text, not compiled: they are compiled at launch.
+        .target(name: "WaveScene", dependencies: ["WaveCore"], resources: [.copy("Shaders"), .copy("Fonts")]),
         .testTarget(name: "WaveSceneTests", dependencies: ["WaveScene", "WaveCore"]),
         .target(name: "WavePlayers", dependencies: ["WaveAnalysis", "WaveCore"]),
         .testTarget(name: "WavePlayersTests", dependencies: ["WavePlayers", "WaveTestSupport"]),

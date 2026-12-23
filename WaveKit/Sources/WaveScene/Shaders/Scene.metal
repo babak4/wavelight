@@ -5,6 +5,8 @@
 // regard to how light adds up, and written as sRGB values.
 
 constexpr sampler smooth(coord::normalized, address::clamp_to_edge, filter::linear);
+/// The same, blending between mip levels too.
+constexpr sampler mipped(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
 
 /// How far up the picture the horizon is.
 constant float horizon = 0.6;
@@ -23,6 +25,11 @@ struct Scene {
     float fade;
     uint frame;
     uint rippleCount;
+    /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
+    float titleProgress;
+    float artistLevel;
+    /// In pixels.
+    float pictureWidth;
 };
 
 struct Ripple {
@@ -87,6 +94,55 @@ static float3 padLines(float2 p, constant Scene &scene) {
     return colour * scene.padLevel;
 }
 
+// MARK: - Title and artist name
+
+/// The height of a line of text's box as a share of the picture's, for a box as wide as the picture. The box is
+/// 8 times as wide as it is high, as `textTexture` in TextTexture.swift makes it.
+constant float textHeight = aspect / 8;
+
+/// Where the artist name rests, on the water.
+constant float2 artistPlace = float2(0.5, 0.53);
+
+/// How much of `p` a line of text covers, from a mip level of its texture, for a box `width` of the picture wide
+/// centred on `centre`.
+static float textCover(texture2d<float> text, float2 p, float2 centre, float width, float lod) {
+    float2 q = (p - centre) / float2(width, width * textHeight) + 0.5;
+    if (any(q < 0) || any(q > 1)) { return 0; }
+    return text.sample(mipped, float2(q.x, 1 - q.y), level(lod)).r;
+}
+
+/// The mip level to draw text from: the one with about a texel a pixel, leaning to the sharper side.
+static float sharpLevel(texture2d<float> text, float width, constant Scene &scene) {
+    return max(log2(text.get_width() / (width * scene.pictureWidth)) - 0.5, 0.0);
+}
+
+/// The song title, riding the pad's first wave from right to left, and glowing.
+static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
+    if (scene.titleProgress < 0) { return 0; }
+    const float width = 0.62;
+    float wave = padWave(p.x, scene.time * 0.9, scene) * scene.padLevel * 0.075 * padReach(p.x);
+    // From just off the right edge to just off the left.
+    float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress), horizon + 0.118 + wave);
+    // The glow is a mip level 128 texels wide.
+    float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
+        + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
+    return float3(0.74, 0.86, 1) * light * (0.8 + scene.lightning * 0.5);
+}
+
+/// The artist name, moving a little with the water's swell.
+static float3 artistName(float2 p, float swell, constant Scene &scene, texture2d<float> text) {
+    const float width = 0.4;
+    float cover = textCover(text, p + swell * float2(0.004, 0.007), artistPlace, width, sharpLevel(text, width, scene));
+    return float3(0.62, 0.74, 1) * cover * scene.artistLevel;
+}
+
+/// How much of the pad lines' reflection shows: much less behind the artist name.
+static float behindArtist(float2 p, constant Scene &scene) {
+    float2 away = (p - artistPlace) / float2(0.19, 0.05);
+    away *= away;
+    return 1 - 0.88 * smoothstep(0.0, 0.3, scene.artistLevel) * exp(-dot(away, away));
+}
+
 // MARK: - Water
 
 /// Rings that widen around whatever has just landed.
@@ -120,13 +176,14 @@ static float4 inkLight(float2 place, texture2d<float> ink) {
 
 // MARK: - Picture
 
-static float3 skyPicture(float2 p, constant Scene &scene) {
+static float3 skyPicture(float2 p, constant Scene &scene, texture2d<float> titleText) {
     float3 colour = clouds(p, 1, scene);
     colour += float3(0.02, 0.05, 0.13) * exp(-(p.y - horizon) * 14) * scene.brightness;
-    return colour + padLines(p, scene);
+    return colour + padLines(p, scene) + title(p, scene, titleText);
 }
 
-static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, texture2d<float> ink) {
+static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, texture2d<float> ink,
+                           texture2d<float> titleText, texture2d<float> artistText) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
     // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
@@ -140,13 +197,16 @@ static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rip
 
     float3 colour = clouds(reflected, 0.7, scene) * 0.85 * (1 - 0.3 * nearness);
     colour += float3(0.04, 0.09, 0.22) * max(0.0, swell) * 0.8 * (1 - 0.4 * nearness) * scene.brightness;
-    colour += padLines(reflected, scene) * 0.5 * (1 - nearness);
+    colour += padLines(reflected, scene) * 0.5 * (1 - nearness) * behindArtist(p, scene);
+    colour += title(reflected, scene, titleText) * 0.4 * (1 - nearness);
     colour += ripples(place, scene, rippleList);
 
     // Ink is lost in the haze at the horizon.
     float clearness = smoothstep(0.0, 0.16, nearness);
     float4 light = inkLight(place, ink);
-    return colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness;
+    colour = colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness;
+    // Over the ink, so that it can always be read.
+    return colour + artistName(p, swell, scene, artistText);
 }
 
 /// Noise, 0..<1, that is different for every pixel and frame.
@@ -164,9 +224,12 @@ static float grain(uint2 pixel, uint frame) {
 fragment float4 drawPicture(Corner in [[stage_in]],
                             constant Scene &scene [[buffer(0)]],
                             constant Ripple *rippleList [[buffer(1)]],
-                            texture2d<float> ink [[texture(0)]]) {
+                            texture2d<float> ink [[texture(0)]],
+                            texture2d<float> titleText [[texture(1)]],
+                            texture2d<float> artistText [[texture(2)]]) {
     float2 p = in.place;
-    float3 colour = p.y > horizon ? skyPicture(p, scene) : waterPicture(p, scene, rippleList, ink);
+    float3 colour = p.y > horizon ? skyPicture(p, scene, titleText)
+                                  : waterPicture(p, scene, rippleList, ink, titleText, artistText);
 
     float2 fromMiddle = p - 0.5;
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;

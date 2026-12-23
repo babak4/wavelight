@@ -38,6 +38,11 @@ public final class SceneRenderer {
     private let simulation: FluidSimulation
     private let pipeline: MTLRenderPipelineState
     private var states: (Int) -> FrameState = { _ in FrameState() }
+    /// Where `states` come from, kept so that the text can change.
+    private var director: SceneDirector?
+    private var title = TextLine(), artist = TextLine()
+    /// Stands in for a line with nothing to show.
+    private let noText: MTLTexture
     private var linger = 1.0
     /// The frame that the ink has reached.
     private var frame = 0
@@ -51,6 +56,12 @@ public final class SceneRenderer {
         guard let commandQueue = device.makeCommandQueue() else { throw SceneError.noCommandQueue }
         self.commandQueue = commandQueue
         simulation = try FluidSimulation(device: device)
+
+        let blank = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
+        blank.storageMode = .shared
+        guard let noText = device.makeTexture(descriptor: blank) else { throw SceneError.noTexture }
+        noText.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: [UInt8(0)], bytesPerRow: 1)
+        self.noText = noText
 
         let library = try makeShaderLibrary(["Noise", "Scene"], device: device)
         func function(_ name: String) throws -> MTLFunction {
@@ -68,9 +79,22 @@ public final class SceneRenderer {
     /// earlier in the song, long enough ago for any older ink to have faded.
     public func prepare(_ director: SceneDirector, settings: SceneSettings, at frame: Int) {
         prepare(linger: settings.linger, at: frame, states: director.state)
+        self.director = director
+        updateText(settings: settings)
+    }
+
+    /// Takes up the title, artist name, font and artist strength from the next picture drawn, leaving the ink as
+    /// it is. Other settings need `prepare`.
+    public func updateText(settings: SceneSettings) {
+        let device = commandQueue.device
+        title.set(settings.title, font: settings.fontName, device: device)
+        artist.set(settings.artist, font: settings.fontName, device: device)
+        director?.updateText(settings: settings)
+        if let director { states = director.state }
     }
 
     func prepare(linger: Double, at frame: Int, states: @escaping (Int) -> FrameState) {
+        director = nil
         self.states = states
         self.linger = linger
         simulation.reset()
@@ -136,7 +160,11 @@ public final class SceneRenderer {
             padRatios: state.padRatios, lightningPlace: state.lightningPlace,
             time: Float(Double(frame) / Double(framesPerSecond)), lightning: state.lightning,
             padLevel: state.padLevel, brightness: Self.brightness(loudness: state.loudness), fade: state.fade,
-            frame: UInt32(frame), rippleCount: UInt32(ripples.count)
+            frame: UInt32(frame), rippleCount: UInt32(ripples.count),
+            // With no name, there is nothing to make way for it.
+            titleProgress: title.texture == nil ? -1 : state.titleProgress,
+            artistLevel: artist.texture == nil ? 0 : state.artistLevel,
+            pictureWidth: Float(texture.width)
         )
         // Metal does not accept an empty list.
         if ripples.isEmpty { ripples.append(Ripple(colour: SIMD3(), place: SIMD2(), radius: 0)) }
@@ -145,6 +173,8 @@ public final class SceneRenderer {
         encoder.setFragmentBytes(&scene, length: MemoryLayout<Scene>.stride, index: 0)
         encoder.setFragmentBytes(ripples, length: ripples.count * MemoryLayout<Ripple>.stride, index: 1)
         encoder.setFragmentTexture(simulation.ink, index: 0)
+        encoder.setFragmentTexture(title.texture ?? noText, index: 1)
+        encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
@@ -174,6 +204,7 @@ private struct Scene {
     var lightningPlace: SIMD2<Float>
     var time, lightning, padLevel, brightness, fade: Float
     var frame, rippleCount: UInt32
+    var titleProgress, artistLevel, pictureWidth: Float
 }
 
 private struct Ripple {

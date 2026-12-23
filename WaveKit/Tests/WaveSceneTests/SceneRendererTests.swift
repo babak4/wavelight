@@ -187,7 +187,7 @@ import WaveCore
 // MARK: - Helpers
 
 /// Notes, bass drums, other hits and a pad, for 12 seconds.
-private let busySong = Score(
+let busySong = Score(
     duration: 12,
     notes: stride(from: 0, to: 11.5, by: 0.17).enumerated().map { index, time in
         NoteEvent(time: time, duration: 0.2, pitch: Double(38 + (index * 7) % 50), strength: 0.8, clarity: 1)
@@ -199,7 +199,7 @@ private let busySong = Score(
 )
 
 /// A renderer, and what is needed to look at its pictures.
-private final class Stage {
+final class Stage {
     let renderer: SceneRenderer
     private let device: MTLDevice
 
@@ -252,7 +252,7 @@ private final class Stage {
 
 /// A finished picture's bytes: blue, green, red and alpha, row by row from the top. Everything measured from
 /// them is 0...1.
-private struct Picture: Equatable {
+struct Picture: Equatable {
     let width, height: Int
     let bytes: [UInt8]
 

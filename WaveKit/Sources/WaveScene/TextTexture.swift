@@ -1,0 +1,157 @@
+import CoreText
+import Foundation
+import Metal
+
+/// The fonts that come with the app, for the title and artist name.
+public enum SceneFonts {
+    /// Their names, as kept in `SceneSettings.fontName`, with the one to start with first.
+    public static let bundled = ["Jost-Light", "Michroma-Regular", "CormorantGaramond-Regular", "PoiretOne-Regular"]
+
+    private static let displayNames = ["Jost", "Michroma", "Cormorant Garamond", "Poiret One"]
+    private static let files = ["Jost", "Michroma-Regular", "CormorantGaramond", "PoiretOne-Regular"]
+
+    /// What to call a font in a list: a bundled font by its family, any other as it is named.
+    public static func displayName(of font: String) -> String {
+        bundled.firstIndex(of: font).map { displayNames[$0] } ?? font
+    }
+
+    /// Makes the bundled fonts known to this process, so that they can be used by name. Once is enough, and
+    /// more does no harm.
+    public static func register() {
+        _ = registration
+    }
+
+    private static let registration: Void = {
+        // A font that is already installed fails to register, and the installed one serves.
+        for file in files.compactMap(url) { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
+    }()
+
+    private static func url(of file: String) -> URL? {
+        Bundle.module.url(forResource: file, withExtension: "ttf", subdirectory: "Fonts")
+    }
+
+    /// The font with a PostScript name, bundled or installed, or Jost Light if there is none.
+    static func font(named name: String, size: CGFloat) -> CTFont {
+        register()
+        // Jost Light is one weight of a variable font, which has no font of that name.
+        if name != bundled[0] {
+            let font = CTFontCreateWithName(name as CFString, size, nil)
+            // For a name it does not know, CoreText gives another font instead.
+            if CTFontCopyPostScriptName(font) as String == name { return font }
+        }
+        return jostLight(size: size)
+    }
+
+    private static func jostLight(size: CGFloat) -> CTFont {
+        // From the file itself, as an installed Jost may be another version or not variable.
+        guard let file = url(of: files[0]), let data = try? Data(contentsOf: file),
+              let jost = CTFontManagerCreateFontDescriptorFromData(data as CFData)
+        else { return CTFontCreateWithName("Jost-Regular" as CFString, size, nil) }
+        let weightAxis = 0x7767_6874 as CFNumber // "wght"
+        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithVariation(jost, weightAxis, 300), size, nil)
+    }
+}
+
+// MARK: - Drawing
+
+/// The space after each letter, as a share of the font's size. There is none in scripts whose letters join, as
+/// space would break them apart.
+func letterSpacing(for text: String) -> CGFloat {
+    let joined = "[\\p{Arabic}\\p{Syriac}\\p{Nko}\\p{Mongolian}\\p{Adlam}\\p{Hanifi_Rohingya}"
+        + "\\p{Devanagari}\\p{Bengali}\\p{Gurmukhi}]"
+    return text.range(of: joined, options: .regularExpression) == nil ? 0.12 : 0
+}
+
+/// A line of text in white on black, centred in a box 8 times as wide as it is high, with mip levels. It is
+/// nil for blank text, and if the Mac cannot make the texture.
+///
+/// The proportions are the mockup's: the letters are 170/256 of the height of the box, or smaller so that a
+/// long or tall line fits.
+func textTexture(_ text: String, font: String, device: MTLDevice) -> MTLTexture? {
+    // Sharp on a 4K picture.
+    let width = 4096, height = 512
+    let line = text.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+    guard !line.isEmpty, let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+    ) else { return nil }
+    // So that letters are the same shape wherever they fall.
+    context.setShouldSmoothFonts(false)
+    context.setShouldSubpixelPositionFonts(true)
+    context.setShouldSubpixelQuantizeFonts(false)
+    context.setFillColor(gray: 1, alpha: 1)
+    drawLine(line, font: font, in: context)
+
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .r8Unorm, width: width, height: height, mipmapped: true
+    )
+    descriptor.storageMode = .shared
+    guard let pixels = context.data, let texture = device.makeTexture(descriptor: descriptor),
+          let buffer = device.makeCommandQueue()?.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder()
+    else { return nil }
+    texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: width)
+    blit.generateMipmaps(for: texture)
+    blit.endEncoding()
+    buffer.commit()
+    buffer.waitUntilCompleted()
+    return buffer.error == nil ? texture : nil
+}
+
+/// Draws a line of text in the middle of the context, as large as the mockup has it or as fits.
+private func drawLine(_ text: String, font: String, in context: CGContext) {
+    let width = CGFloat(context.width), height = CGFloat(context.height)
+    // Kept clear at the sides, as in the mockup, and above and below, where there is also the glow to leave
+    // room for.
+    let margin = CGSize(width: width * 54 / 2048, height: height * 0.07)
+    let room = CGSize(width: width - 2 * margin.width, height: height - 2 * margin.height)
+    let spacing = letterSpacing(for: text)
+
+    var size = height * 170 / 256
+    while true {
+        let face = SceneFonts.font(named: font, size: size)
+        let attributes: [CFString: Any] = [
+            kCTFontAttributeName: face,
+            kCTTrackingAttributeName: spacing * size,
+            kCTForegroundColorFromContextAttributeName: true,
+        ]
+        let line = CTLineCreateWithAttributedString(
+            CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)
+        )
+        context.textPosition = .zero
+        // Where there is ink, from the start of the baseline.
+        let ink = CTLineGetImageBounds(line, context)
+        // Without the space after the last letter, which would put the text off centre.
+        let advance = CTLineGetTypographicBounds(line, nil, nil, nil) - spacing * size
+
+        let fit = min(room.width / max(advance, ink.width), room.height / ink.height)
+        // A little smaller than asked, as sizes do not scale exactly. The floor, far too small to read, is
+        // there so that this cannot go on for ever.
+        if fit < 1, size > 1 {
+            size = max(size * fit * 0.99, 1)
+            continue
+        }
+
+        // Where the mockup has it: the middle of the font's height a little below the middle of the box.
+        let ascent = CTFontGetAscent(face), descent = CTFontGetDescent(face)
+        let baseline = height * (1 - 132.0 / 256) - (ascent - descent) / (ascent + descent) * size / 2
+        // Moved if need be to keep accents, descenders and tall scripts inside.
+        context.textPosition = CGPoint(
+            x: min(max((width - advance) / 2, margin.width - ink.minX), width - margin.width - ink.maxX),
+            y: min(max(baseline, margin.height - ink.minY), height - margin.height - ink.maxY)
+        )
+        CTLineDraw(line, context)
+        return
+    }
+}
+
+/// A line of text as a texture, drawn again only when the text or font changes.
+struct TextLine {
+    private var text = "", font = ""
+    private(set) var texture: MTLTexture?
+
+    mutating func set(_ text: String, font: String, device: MTLDevice) {
+        guard text != self.text || font != self.font else { return }
+        (self.text, self.font) = (text, font)
+        texture = textTexture(text, font: font, device: device)
+    }
+}

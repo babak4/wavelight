@@ -1,0 +1,317 @@
+import CoreText
+import Foundation
+import Metal
+import Testing
+import WaveCore
+@testable import WaveScene
+
+@Suite struct TextTests {
+    @Test(arguments: SceneFonts.bundled)
+    func longTextFits(font: String) throws {
+        let title = "The Long Slow Drift of Evening Water over Quiet Harbours, and the Far Grey Hills"
+        #expect(title.count == 80)
+        let drawn = try TextImage(title, font: font)
+
+        #expect(drawn.outerEdgesAreEmpty)
+        // It is shrunk only as far as it must be.
+        let columns = drawn.inkedColumns
+        #expect(columns.last! - columns.first! > drawn.width * 9 / 10, "\(columns.first!) to \(columns.last!)")
+    }
+
+    /// Accents, descenders and marks stacked above and below the letters.
+    @Test(arguments: ["ÅÉÎÕÜ gjpqy", "ǺǻẪỆ", "ที่นี่ปู่", "हिन्दी की धुन", "རྒྱུད་བསྒྲིགས", "🌊 Sea 🌙"])
+    func tallTextFits(text: String) throws {
+        let drawn = try TextImage(text, font: "Jost-Light")
+
+        #expect(drawn.outerEdgesAreEmpty)
+        #expect(!drawn.inkedRows.isEmpty)
+    }
+
+    @Test(arguments: ["夜の海", "Ночь", "شب"])
+    func otherScriptsDraw(text: String) throws {
+        let drawn = try TextImage(text, font: "Jost-Light")
+
+        #expect(drawn.coverage > 1000)
+        #expect(drawn.outerEdgesAreEmpty)
+    }
+
+    @Test(arguments: ["", "   ", " \n\t "])
+    func blankShowsNothing(text: String) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        #expect(textTexture(text, font: "Jost-Light", device: device) == nil)
+
+        // The scene still draws, just as it does with no name to make way for.
+        let stage = try Stage()
+        let state = FrameState(padLevel: 1, loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
+        var bare = state
+        bare.titleProgress = -1
+        bare.artistLevel = 0
+        let blank = stage.show(state, text: SceneSettings(title: text, artist: text))
+
+        #expect(blank == stage.show(bare))
+        #expect(blank.brightness > 0.05)
+    }
+
+    @Test func missingFontFallsBack() throws {
+        let missing = try TextImage("Slow Meridian", font: "NoSuchFont")
+        let jost = try TextImage("Slow Meridian", font: "Jost-Light")
+
+        #expect(missing == jost)
+    }
+
+    // MARK: - Fonts
+
+    @Test func bundledFontsAreThemselves() throws {
+        SceneFonts.register()
+        SceneFonts.register()
+        #expect(SceneFonts.bundled.first == SceneSettings().fontName)
+        #expect(SceneFonts.bundled.map(SceneFonts.displayName) == ["Jost", "Michroma", "Cormorant Garamond", "Poiret One"])
+        #expect(SceneFonts.displayName(of: "Helvetica-Bold") == "Helvetica-Bold")
+
+        let drawn = try SceneFonts.bundled.map { try TextImage("Slow Meridian", font: $0) }
+        for (index, image) in drawn.enumerated() {
+            #expect(!drawn[(index + 1)...].contains(image), "\(SceneFonts.bundled[index]) is drawn as another font")
+        }
+        // Jost and Cormorant Garamond are variable fonts, and these are the weights wanted of them.
+        #expect(drawn[0].coverage < (try TextImage("Slow Meridian", font: "Jost-Regular")).coverage)
+        #expect(SceneFonts.font(named: "CormorantGaramond-Regular", size: 100).weight == 400)
+        #expect(SceneFonts.font(named: "Jost-Light", size: 100).weight == 300)
+    }
+
+    @Test func installedFontsAreChosenByPostScriptName() throws {
+        let installed = try TextImage("Slow Meridian", font: "Courier-Bold")
+
+        #expect(installed != (try TextImage("Slow Meridian", font: "Jost-Light")))
+        #expect(CTFontCopyPostScriptName(SceneFonts.font(named: "Courier-Bold", size: 100)) as String == "Courier-Bold")
+    }
+
+    // MARK: - Spacing
+
+    @Test func lettersAreSpacedOutExceptInJoinedScripts() {
+        #expect(letterSpacing(for: "Slow Meridian") == 0.12)
+        #expect(letterSpacing(for: "夜の海") == 0.12)
+        for text in ["شب", "نیمه‌شب", "ܫܠܡܐ", "हिन्दी", "Night شب"] {
+            #expect(letterSpacing(for: text) == 0, "\(text)")
+        }
+    }
+
+    @Test func joinedLettersStayJoined() throws {
+        let drawn = try TextImage("سسسسسس", font: "Jost-Light")
+
+        #expect(drawn.inkedColumns.count == drawn.inkedColumns.last! - drawn.inkedColumns.first! + 1)
+    }
+
+    // MARK: - In the picture
+
+    @Test func titleCrossesFromRightToLeft() throws {
+        let stage = try Stage()
+        let settings = SceneSettings(title: "Slow Meridian")
+        func changes(at progress: Float) -> Area? {
+            let state = FrameState(loudness: 1, titleProgress: progress)
+            var bare = state
+            bare.titleProgress = -1
+            return stage.show(state, text: settings).area(changedFrom: stage.show(bare), rows: 0..<0.4)
+        }
+
+        // Its box is just off an edge at either end.
+        #expect(changes(at: 0) == nil)
+        #expect(changes(at: 1) == nil)
+        let early = try #require(changes(at: 0.25)), middle = try #require(changes(at: 0.5))
+        let late = try #require(changes(at: 0.75))
+        #expect(abs(middle.centre.x - 0.5) < 0.02, "\(middle)")
+        // It moves 1.62 widths of the picture in all, at a constant speed.
+        #expect(early.centre.x > 0.75)
+        #expect(late.centre.x < 0.25)
+        // With no pad it keeps a level line, 0.118 above the horizon.
+        #expect(abs(middle.centre.y - (1 - 0.718)) < 0.03, "\(middle)")
+    }
+
+    @Test func titleRidesThePadsWave() throws {
+        let stage = try Stage()
+        func height(padLevel: Float, progress: Float) throws -> Double {
+            let state = FrameState(padLevel: padLevel, loudness: 1, titleProgress: progress)
+            var bare = state
+            bare.titleProgress = -1
+            // Above the pad's lines, where only the title differs.
+            let area = stage.show(state, text: SceneSettings(title: "I"))
+                .area(changedFrom: stage.show(bare), rows: 0..<0.4)
+            return try #require(area).centre.y
+        }
+        let level = try [0.4, 0.5, 0.6].map { try height(padLevel: 0, progress: $0) }
+        let riding = try [0.4, 0.5, 0.6].map { try height(padLevel: 1, progress: $0) }
+
+        #expect(level.max()! - level.min()! < 0.01, "\(level)")
+        #expect(riding.max()! - riding.min()! > 0.02, "\(riding)")
+    }
+
+    @Test func titleReflectsInTheWater() throws {
+        let stage = try Stage()
+        let state = FrameState(loudness: 1, titleProgress: 0.5)
+        var bare = state
+        bare.titleProgress = -1
+        let area = stage.show(state, text: SceneSettings(title: "Slow Meridian"))
+            .area(changedFrom: stage.show(bare), rows: 0.4..<1)
+
+        // The horizon is 0.4 of the way down, and the title as far above it as its reflection is below.
+        #expect(abs(try #require(area).centre.y - (1 - 0.482)) < 0.04, "\(String(describing: area))")
+    }
+
+    @Test func artistRestsOnTheWaterAtTheCentre() throws {
+        let stage = try Stage()
+        let settings = SceneSettings(artist: "Artist Name")
+        let bare = stage.show(FrameState(loudness: 1))
+        let faint = stage.show(FrameState(loudness: 1, artistLevel: 0.25), text: settings)
+        let strong = stage.show(FrameState(loudness: 1, artistLevel: 1), text: settings)
+
+        let area = try #require(strong.area(changedFrom: bare, rows: 0..<1))
+        #expect(abs(area.centre.x - 0.5) < 0.01, "\(area)")
+        #expect(abs(area.centre.y - 0.47) < 0.02, "\(area)")
+        #expect(area.size.x > 0.15 && area.size.x < 0.4, "\(area)")
+        #expect(strong.greatestRise(from: bare) > 2 * faint.greatestRise(from: bare))
+    }
+
+    @Test func padsReflectionDimsBehindTheArtist() throws {
+        let stage = try Stage()
+        let state = FrameState(padLevel: 1, loudness: 1)
+        var named = state
+        named.artistLevel = 0.5
+        let bare = stage.show(state)
+        // A full stop leaves nearly all the water around the centre clear of letters.
+        let dimmed = stage.show(named, text: SceneSettings(artist: "."))
+
+        let beside = Area(x: 0.55..<0.65, y: 0.42..<0.52)
+        #expect(dimmed.average(of: beside).sum() < 0.9 * bare.average(of: beside).sum())
+        let away = Area(x: 0.85..<0.95, y: 0.42..<0.52)
+        #expect(abs(dimmed.average(of: away).sum() - bare.average(of: away).sum()) < 0.001)
+    }
+
+    @Test func textIsTheSameShapeAtAnySize() throws {
+        let stage = try Stage()
+        stage.renderer.updateText(settings: SceneSettings(title: "Slow Meridian", artist: "Artist Name"))
+        _ = stage.show(FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 1))
+        let hd = stage.picture()
+        let ultraHD = stage.picture(width: 3840, height: 2160)
+
+        let difference = ultraHD.halved().difference(from: hd)
+        #expect(difference < 0.005, "They differ by \(difference)")
+    }
+
+    /// Text, font and strength can change while the song plays, and the ink carries on.
+    @Test(arguments: ["First", ""])
+    func textChangesWithoutRestarting(firstTitle: String) throws {
+        var song = busySong
+        song.duration = 30
+        let before = SceneSettings(title: firstTitle, artist: "One", artistStrength: 0.2)
+        let after = SceneSettings(title: "Second", artist: "Two", fontName: "Michroma-Regular", artistStrength: 0.9)
+        // Three seconds into the title's crossing, as the artist name is making way.
+        let playing = try Stage(), fresh = try Stage()
+        playing.play(song, settings: before, to: 360)
+        fresh.play(song, settings: after, to: 360)
+        let old = playing.picture()
+
+        playing.renderer.updateText(settings: after)
+
+        #expect(playing.picture() != old)
+        #expect(playing.picture() == fresh.picture())
+    }
+}
+
+// MARK: - Helpers
+
+/// What `textTexture` draws.
+private struct TextImage: Equatable {
+    let width, height: Int
+    let bytes: [UInt8]
+
+    init(_ text: String, font: String) throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let texture = try #require(textTexture(text, font: font, device: device))
+        width = texture.width
+        height = texture.height
+        #expect(texture.mipmapLevelCount > 1)
+        var bytes = [UInt8](repeating: 0, count: width * height)
+        texture.getBytes(&bytes, bytesPerRow: width, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        self.bytes = bytes
+    }
+
+    var coverage: Int { bytes.reduce(0) { $0 + Int($1) } / 255 }
+
+    var inkedColumns: [Int] {
+        (0..<width).filter { column in (0..<height).contains { bytes[$0 * width + column] > 0 } }
+    }
+
+    var inkedRows: [Int] {
+        (0..<height).filter { row in bytes[row * width..<(row + 1) * width].contains { $0 > 0 } }
+    }
+
+    /// Whether the outer 1% is empty on every side.
+    var outerEdgesAreEmpty: Bool {
+        let across = (width + 99) / 100, down = (height + 99) / 100
+        let columns = inkedColumns, rows = inkedRows
+        return columns.allSatisfy { $0 >= across && $0 < width - across }
+            && rows.allSatisfy { $0 >= down && $0 < height - down }
+    }
+}
+
+/// Part of a picture, in shares of its width, and of its height from the top.
+private struct Area {
+    var x, y: Range<Double>
+
+    var centre: SIMD2<Double> { SIMD2(x.lowerBound + x.upperBound, y.lowerBound + y.upperBound) / 2 }
+    var size: SIMD2<Double> { SIMD2(x.upperBound - x.lowerBound, y.upperBound - y.lowerBound) }
+}
+
+private extension Picture {
+    /// What holds all the pixels in some rows that differ plainly from another picture's, or nil if none do.
+    func area(changedFrom other: Picture, rows: Range<Double>) -> Area? {
+        var left = width, right = -1, top = height, bottom = -1
+        for row in Int(rows.lowerBound * Double(height))..<Int(rows.upperBound * Double(height)) {
+            for column in 0..<width {
+                let pixel = (row * width + column) * 4
+                let change = (0..<3).reduce(0) { $0 + abs(Int(bytes[pixel + $1]) - Int(other.bytes[pixel + $1])) }
+                guard change > 30 else { continue }
+                left = min(left, column)
+                right = max(right, column)
+                top = min(top, row)
+                bottom = max(bottom, row)
+            }
+        }
+        guard right >= 0 else { return nil }
+        return Area(x: Double(left) / Double(width)..<Double(right + 1) / Double(width),
+                    y: Double(top) / Double(height)..<Double(bottom + 1) / Double(height))
+    }
+
+    func average(of area: Area) -> SIMD3<Float> {
+        var sums = SIMD3<Int>(), count = 0
+        for row in Int(area.y.lowerBound * Double(height))..<Int(area.y.upperBound * Double(height)) {
+            for column in Int(area.x.lowerBound * Double(width))..<Int(area.x.upperBound * Double(width)) {
+                let pixel = (row * width + column) * 4
+                sums &+= SIMD3(Int(bytes[pixel + 2]), Int(bytes[pixel + 1]), Int(bytes[pixel]))
+                count += 1
+            }
+        }
+        return SIMD3<Float>(sums) / Float(count * 255)
+    }
+}
+
+private extension CTFont {
+    /// Its place on a variable font's scale of weights.
+    var weight: Int? {
+        let variation = CTFontCopyVariation(self) as? [Int: Int]
+        // "wght"
+        return variation?[0x7767_6874]
+    }
+}
+
+private extension Stage {
+    /// The picture of one state with the given names, and no ink.
+    func show(_ state: FrameState, text settings: SceneSettings) -> Picture {
+        renderer.updateText(settings: settings)
+        return show(state)
+    }
+
+    func play(_ score: Score, settings: SceneSettings, to frame: Int) {
+        renderer.prepare(SceneDirector(score: score, settings: settings), settings: settings, at: 0)
+        renderer.advance(to: frame)
+    }
+}
