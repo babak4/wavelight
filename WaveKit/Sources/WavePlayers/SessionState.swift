@@ -163,6 +163,8 @@ public enum ExportOutcome: Equatable, Sendable {
                 // It stays among the recent songs, as its disk may only be away for now.
                 log.error("Opening failed: \(error)")
                 state = .failed(message: Self.message(for: error))
+                // There is nothing left to wait for.
+                if notice == Self.stillListening { notice = nil }
             }
         }
     }

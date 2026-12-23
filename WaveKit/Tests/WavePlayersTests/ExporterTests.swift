@@ -209,6 +209,7 @@ import WaveTestSupport
     @Test(arguments: [
         UnknownError(), NSError(domain: NSOSStatusErrorDomain, code: -12143), POSIXError(.EIO),
         NSError(domain: AVFoundationErrorDomain, code: -1), CocoaError(.fileWriteNoPermission), SongError.unreadable,
+        NSError(domain: NSCocoaErrorDomain, code: 987_654),
     ] as [any Error])
     func givesReasonsInPlainWords(cause: any Error) async throws {
         guard case .failed(let reason) = try await failure(causedBy: cause) else {
@@ -269,7 +270,7 @@ import WaveTestSupport
 // MARK: - Helpers
 
 /// Where the sky meets the water, from the bottom of the picture. Scene.metal has the same number.
-private let horizon = 0.6
+let horizon = 0.6
 
 /// A folder holding a song, for one test. It is removed along with the bench.
 final class Bench: Sendable {
@@ -349,11 +350,11 @@ private func shownPicture(in url: URL, frame: Int, size: VideoSize) async throws
 
 /// For each frame of a video, how bright it is, 0...1, in a small patch around each of some places, which are given
 /// as shares of the picture from its top left.
-private func brightness(around places: [CGPoint],
-                        in url: URL) async throws -> [(time: Double, values: [Double])] {
+func brightness(around places: [CGPoint], in url: URL,
+                during range: CMTimeRange? = nil) async throws -> [(time: Double, values: [Double])] {
     var frames: [(time: Double, values: [Double])] = []
     let settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-    try await decoded(url, .video, as: settings) { sample in
+    try await decoded(url, .video, as: settings, in: range) { sample in
         guard let picture = CMSampleBufferGetImageBuffer(sample) else { return }
         CVPixelBufferLockBaseAddress(picture, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
@@ -389,7 +390,7 @@ private func isKeepingTheMacAwake() -> Bool {
 }
 
 /// The bytes of memory this process has to itself, as Activity Monitor counts them.
-private func memoryInUse() -> Int {
+func memoryInUse() -> Int {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<natural_t>.size)
     let result = withUnsafeMutablePointer(to: &info) { info in

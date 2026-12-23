@@ -238,6 +238,17 @@ import WaveTestSupport
         #expect(model.askToExport())
     }
 
+    @Test func aFailedSongNoLongerSaysItIsStillListening() async throws {
+        let model = model { _, _ in throw SongError.silent }
+        model.open(try song("Quiet"))
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.stillListening)
+
+        await model.loading?.value
+        #expect(model.state == .failed(message: AppModel.message(for: SongError.silent)))
+        #expect(model.notice == nil)
+    }
+
     @Test func saysPerCent() {
         #expect(AppModel.perCent(0) == "0 per cent")
         #expect(AppModel.perCent(0.55) == "55 per cent")

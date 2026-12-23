@@ -71,10 +71,12 @@ func rateRises(_ rises: [Rise]) -> [HitEvent] {
     return drums.map { HitEvent(time: Double($0.frame) * frameTime, strength: min($0.size / strongest, 1)) }
 }
 
-/// Seconds from the frame where the level of a hit climbs fastest to where the hit begins, on average. Each frame
-/// looks 21 ms ahead, so the climb is under way before the hit is reached: by 11 ms for a click, and by 4 to 6 ms
-/// for a sound that lasts or takes a few milliseconds to start. This is midway for all of those, wherever they
-/// fall between two frames. Bass drums and notes have no such common lead: how each starts matters more.
+/// Seconds from the frame where the level of a hit climbs fastest to where the hit begins. Each frame looks 21 ms
+/// ahead, so the climb is under way before the hit is reached. Measured, on average over where a hit falls between
+/// two frames: by 9 to 11 ms for a click or noise that dies within 40 ms, 6 to 8 ms for noise that dies over 80 to
+/// 300 ms, 4 ms with a 5 ms attack and 1 ms with a 10 ms one. This value brings every sudden hit to within half a
+/// video frame; a slowly starting one is then up to 11 ms late. Bass drums and notes have no such common lead: how
+/// each starts matters more.
 private let hitLead = 0.0075
 
 /// The events for the other hits of a song, as `rateRises` gives them, at the times they begin.

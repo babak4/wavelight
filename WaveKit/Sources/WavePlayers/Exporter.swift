@@ -131,17 +131,19 @@ public struct Exporter: Sendable {
             log.error("Drawing failed: \(cause, privacy: .public)")
             return ExportError.failed("The graphics processor could not draw the picture. Closing other apps may help.")
         default:
-            log.error("Writing failed: \(error, privacy: .public)")
+            // It may name the user's files.
+            log.error("Writing failed: \(error, privacy: .private)")
             return ExportError.failed(readable(error) ?? "The video could not be written.")
         }
     }
 
     /// The system's description of an error, if it is a sentence for the user. For errors that it knows nothing of,
-    /// it makes one up from the name of their kind and a number.
+    /// it makes one up from the name of their kind, which it shortens to "Cocoa" for its own, and a number.
     private static func readable(_ error: any Error) -> String? {
         let domain = (error as NSError).domain, description = error.localizedDescription
         let areDescribed = [NSCocoaErrorDomain, NSURLErrorDomain, AVFoundationErrorDomain]
-        return areDescribed.contains(domain) && !description.contains(domain) ? description : nil
+        let isMadeUp = description.contains(domain) || description.contains("Cocoa")
+        return areDescribed.contains(domain) && !isMadeUp ? description : nil
     }
 }
 

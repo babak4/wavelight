@@ -222,13 +222,14 @@ private func picture(_ size: VideoSize, grey: UInt8) throws -> CVPixelBuffer {
     return made
 }
 
-func decoded(_ url: URL, _ type: AVMediaType, as settings: [String: Any],
+func decoded(_ url: URL, _ type: AVMediaType, as settings: [String: Any], in range: CMTimeRange? = nil,
              _ body: (CMSampleBuffer) throws -> Void) async throws {
     let asset = AVURLAsset(url: url)
     let track = try #require(try await asset.loadTracks(withMediaType: type).first)
     let reader = try AVAssetReader(asset: asset)
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
     reader.add(output)
+    if let range { reader.timeRange = range }
     #expect(reader.startReading())
     while let sample = output.copyNextSampleBuffer() { try body(sample) }
     #expect(reader.status == .completed)
@@ -248,13 +249,13 @@ private func whiteFrameTimes(in url: URL) async throws -> [Double] {
 }
 
 /// The left channel, each sample with the time it is played at.
-func sound(of url: URL) async throws -> [(time: Double, value: Float)] {
+func sound(of url: URL, in range: CMTimeRange? = nil) async throws -> [(time: Double, value: Float)] {
     var samples: [(time: Double, value: Float)] = []
     let settings: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
         AVLinearPCMIsNonInterleaved: false, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
     ]
-    try await decoded(url, .audio, as: settings) { sample in
+    try await decoded(url, .audio, as: settings, in: range) { sample in
         guard let data = CMSampleBufferGetDataBuffer(sample) else { return }
         var values = [Float](repeating: 0, count: CMBlockBufferGetDataLength(data) / 4)
         CMBlockBufferCopyDataBytes(data, atOffset: 0, dataLength: values.count * 4, destination: &values)

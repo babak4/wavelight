@@ -204,7 +204,8 @@ private struct Spread {
 
 private extension MTLComputeCommandEncoder {
     func setValue<Value>(_ value: Value, at index: Int) {
-        withUnsafeBytes(of: value) { setBytes($0.baseAddress!, length: MemoryLayout<Value>.stride, index: index) }
+        // In an array the value takes up its whole stride, padding and all, which is what Metal expects to read.
+        [value].withUnsafeBytes { setBytes($0.baseAddress!, length: $0.count, index: index) }
     }
 
     func run(_ pipeline: MTLComputePipelineState, textures: [MTLTexture], over target: MTLTexture) {
