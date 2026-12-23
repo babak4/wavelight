@@ -204,10 +204,11 @@ public struct SceneDirector: Sendable {
         Float(1 - smoothstep(duration, lastTime - (tail - Self.fadeTime), time))
     }
 
-    /// With no title to make way for, the artist name stays, but for credits, which say it again.
+    /// With no title to make way for, the artist name stays. Credits say it again, so before them it goes, over the
+    /// song's last second.
     private func artistLevel(at time: Double) -> Float {
         let level = artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1)
-        return hasCredits ? level * Float(1 - smoothstep(duration, duration + 1, time)) : level
+        return hasCredits ? level * Float(1 - smoothstep(duration - 1, duration, time)) : level
     }
 
     /// In as the picture fades, held for 4 s, and out over the last second.

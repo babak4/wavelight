@@ -2,7 +2,7 @@ import CoreText
 import Foundation
 import Metal
 
-/// The fonts that come with the app, for the title and artist name.
+/// The fonts that come with the app, for all the lettering.
 public enum SceneFonts {
     /// The one to start with first.
     private static let fonts = [
@@ -77,14 +77,15 @@ func letterSpacing(for text: String) -> CGFloat {
 /// The proportions are the mockup's: the letters are 170/256 of the height of the box, or smaller so that a
 /// long or tall line fits.
 func textTexture(_ text: String, font: String, device: MTLDevice) -> MTLTexture? {
-    try? makeTextTexture(text, font: font, device: device) { device.makeCommandQueue()?.makeCommandBuffer() }
+    try? makeTextTexture(text, font: font, device: device) { device.makeCommandQueue()?.makeCommandBuffer() }?.texture
 }
 
-/// As `textTexture`, but nil only for blank text: it throws if the Mac cannot make the texture.
+/// As `textTexture`, but nil only for blank text: it throws if the Mac cannot make the texture. With the texture
+/// comes how much smaller the letters had to be made for the line's length, at most 1.
 /// - Parameter makeBuffer: Gives the command buffer in which the GPU makes the mip levels.
 func makeTextTexture(
     _ text: String, font: String, device: MTLDevice, makeBuffer: () -> MTLCommandBuffer?
-) throws -> MTLTexture? {
+) throws -> (texture: MTLTexture, shrink: Float)? {
     // Sharp on a 4K picture.
     let width = 4096, height = 512
     let line = text.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
@@ -98,7 +99,7 @@ func makeTextTexture(
     context.setShouldSubpixelPositionFonts(true)
     context.setShouldSubpixelQuantizeFonts(false)
     context.setFillColor(gray: 1, alpha: 1)
-    drawLine(line, font: font, in: context)
+    let shrink = drawLine(line, font: font, in: context)
 
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .r8Unorm, width: width, height: height, mipmapped: true
@@ -115,11 +116,12 @@ func makeTextTexture(
     buffer.commit()
     buffer.waitUntilCompleted()
     if let error = buffer.error { throw error }
-    return texture
+    return (texture, Float(shrink))
 }
 
-/// Draws a line of text in the middle of the context, as large as the mockup has it or as fits.
-private func drawLine(_ text: String, font: String, in context: CGContext) {
+/// Draws a line of text in the middle of the context, as large as the mockup has it or as fits. It returns how
+/// much smaller the letters are than they would be were there no end to the context's width, at most 1.
+private func drawLine(_ text: String, font: String, in context: CGContext) -> CGFloat {
     let width = CGFloat(context.width), height = CGFloat(context.height)
     // Kept clear at the sides, as in the mockup, and above and below, where there is also the glow to leave
     // room for.
@@ -127,7 +129,8 @@ private func drawLine(_ text: String, font: String, in context: CGContext) {
     let room = CGSize(width: width - 2 * margin.width, height: height - 2 * margin.height)
     let spacing = letterSpacing(for: text)
 
-    var size = height * 170 / 256
+    let asked = height * 170 / 256
+    var size = asked
     while true {
         let face = SceneFonts.font(named: font, size: size)
         let attributes: [CFString: Any] = [
@@ -161,7 +164,8 @@ private func drawLine(_ text: String, font: String, in context: CGContext) {
             y: min(max(baseline, margin.height - ink.minY), height - margin.height - ink.maxY)
         )
         CTLineDraw(line, context)
-        return
+        // The largest that fits from top to bottom, which a tall script makes less than asked for.
+        return min(size / min(asked, size * room.height / ink.height), 1)
     }
 }
 
@@ -170,14 +174,18 @@ struct TextLine {
     /// What `texture` shows, or nil until something has been drawn without failing.
     private var drawn: (text: String, font: String)?
     private(set) var texture: MTLTexture?
+    /// How much smaller the letters in `texture` are for the text's length, at most 1.
+    private(set) var shrink: Float = 1
 
     mutating func set(
         _ text: String, font: String, device: MTLDevice, makeBuffer: () -> MTLCommandBuffer?
     ) throws {
         if let drawn, drawn == (text, font) { return }
         // So that after a failure no earlier text is left showing.
-        (drawn, texture) = (nil, nil)
-        texture = try makeTextTexture(text, font: font, device: device, makeBuffer: makeBuffer)
+        (drawn, texture, shrink) = (nil, nil, 1)
+        if let made = try makeTextTexture(text, font: font, device: device, makeBuffer: makeBuffer) {
+            (texture, shrink) = made
+        }
         drawn = (text, font)
     }
 }

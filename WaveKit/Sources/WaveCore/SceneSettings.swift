@@ -7,7 +7,7 @@ public struct SceneSettings: Codable, Equatable, Sendable {
     /// The album and the SoundCloud address, for the credits.
     public var album: String
     public var link: String
-    /// PostScript name of the font for the title and artist name.
+    /// PostScript name of the font for all the lettering.
     public var fontName: String
     public var artistStrength: Double
     /// How long ink lingers, 0.3...4.

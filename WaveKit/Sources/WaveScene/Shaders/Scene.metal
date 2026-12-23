@@ -187,11 +187,6 @@ static float sharpLevel(texture2d<float> text, float width, constant Scene &scen
     return max(log2(text.get_width() / (width * scene.pictureWidth)) - 0.5, 0.0);
 }
 
-/// The soft light around the title: how much of `p` it covers from a mip level 128 texels wide.
-static float titleGlow(texture2d<float> text, float2 p, float2 centre, float width) {
-    return textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
-}
-
 /// The song title, gliding above the waves from right to left, a little higher when the song is loud, and
 /// glowing.
 static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
@@ -200,8 +195,9 @@ static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     // From just off the right edge to just off the left.
     float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress),
                            horizon + 0.215 + 0.03 * scene.loudness);
+    // The glow is a mip level 128 texels wide.
     float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
-        + titleGlow(text, p, centre, width);
+        + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
     return titleColour * light * (0.8 + scene.lightning * 0.5);
 }
 
@@ -227,17 +223,41 @@ static float creditCover(float2 p, constant CreditLine &line, constant Scene &sc
     return textCover(text, p, float2(0.5, line.centre), line.width, sharpLevel(text, line.width, scene)) * line.level;
 }
 
+/// As `textCover`, from a whole mip level, but smooth where that shows the texels of so coarse a level as squares:
+/// a cubic B-spline through them, taken from 4 linear samples.
+static float softCover(texture2d<float> text, float2 p, float2 centre, float width, uint mip) {
+    float2 q = (p - centre) / float2(width, width * textHeight) + 0.5;
+    if (any(q < 0) || any(q > 1)) { return 0; }
+    float2 size = float2(text.get_width(mip), text.get_height(mip));
+    float2 at = float2(q.x, 1 - q.y) * size - 0.5;
+    float2 first = floor(at), t = at - first, t2 = t * t, t3 = t2 * t;
+    // What the four texels around count for, along each side. Each pair is had from one sample between them.
+    float2 before = (1 - 3 * t + 3 * t2 - t3) / 6, here = (4 - 6 * t2 + 3 * t3) / 6, after = t3 / 6;
+    float2 low = before + here, high = 1 - low;
+    float2 a = (first - 0.5 + here / low) / size, b = (first + 1.5 + after / high) / size;
+    return text.sample(mipped, a, level(mip)).r * low.x * low.y
+        + text.sample(mipped, float2(b.x, a.y), level(mip)).r * high.x * low.y
+        + text.sample(mipped, float2(a.x, b.y), level(mip)).r * low.x * high.y
+        + text.sample(mipped, b, level(mip)).r * high.x * high.y;
+}
+
 /// What the song is and where to hear it, as the picture ends: its title, glowing, artist name, album and address.
 static float3 credits(float2 p, constant Scene &scene, constant CreditLine *lines, texture2d<float> titleText,
                       texture2d<float> artistText, texture2d<float> albumText, texture2d<float> linkText) {
     float title = creditCover(p, lines[0], scene, titleText) * 0.95;
+    float glow = 0;
     if (lines[0].level > 0) {
-        title += titleGlow(titleText, p, float2(0.5, lines[0].centre), lines[0].width) * lines[0].level;
+        // The mip level with about 512 texels to the picture's width, whatever that of the box, and the next, so
+        // that the light falls away gently.
+        uint fine = uint(max(round(log2(titleText.get_width() / (512 * lines[0].width))), 0.0));
+        float2 centre = float2(0.5, lines[0].centre);
+        glow = (softCover(titleText, p, centre, lines[0].width, fine)
+            + softCover(titleText, p, centre, lines[0].width, fine + 1)) * 0.25 * lines[0].level;
     }
     float rest = creditCover(p, lines[1], scene, artistText) * 0.8
         + creditCover(p, lines[2], scene, albumText) * 0.65
-        + creditCover(p, lines[3], scene, linkText) * 0.65;
-    return titleColour * title + textColour * rest;
+        + creditCover(p, lines[3], scene, linkText) * 0.8;
+    return titleColour * title + float3(0.4, 0.6, 1) * glow + textColour * rest;
 }
 
 // MARK: - Water

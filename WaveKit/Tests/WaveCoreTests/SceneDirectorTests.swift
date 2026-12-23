@@ -209,8 +209,8 @@ import WaveCore
 
         if duration < 12 {
             #expect(progress.isEmpty)
-            // While the song lasts: after it, the name makes way for the credits.
-            #expect(states(director)[...(Int(duration) * 60)].allSatisfy { $0.artistLevel == 0.5 })
+            // Up to its last second, in which the name makes way for the credits.
+            #expect(states(director)[...((Int(duration) - 1) * 60)].allSatisfy { $0.artistLevel == 0.5 })
         } else {
             #expect(progress.first == 0 && progress.last == 1)
             #expect(progress.count == 14 * 60 + 1)
@@ -404,16 +404,19 @@ import WaveCore
         expectSmooth(states.map(\.fade), step: 0.03)
     }
 
-    /// The faint name on the water goes as the credits come.
+    /// The faint name on the water is gone before the credits come, so that it is never seen twice.
     @Test(arguments: ["", "Slow Meridian"])
     func artistMakesWayForTheCredits(title: String) {
         let settings = SceneSettings(title: title, artist: "Night Ferry", artistStrength: 0.7)
-        let levels = states(SceneDirector(score: Score(duration: 30), settings: settings)).map(\.artistLevel)
+        let states = states(SceneDirector(score: Score(duration: 30), settings: settings))
+        let levels = states.map(\.artistLevel)
 
-        #expect(levels[30 * 60] == (title.isEmpty ? 0.7 : levels[29 * 60]))
-        #expect(levels[30 * 60] > 0)
-        #expect(levels[(31 * 60)...].allSatisfy { $0 == 0 })
-        expectSmooth(Array(levels[(30 * 60)...]), step: 0.02)
+        // It goes over the song's last second.
+        #expect(levels[29 * 60] == 0.7)
+        #expect(abs(levels[29 * 60 + 30] - 0.35) < 1e-5)
+        #expect(levels[(30 * 60)...].allSatisfy { $0 == 0 })
+        #expect(states.allSatisfy { $0.artistLevel == 0 || $0.creditsLevel == 0 })
+        expectSmooth(Array(levels[(29 * 60)...]), step: 0.02)
     }
 
     @Test(arguments: [15.0, 50, 300])

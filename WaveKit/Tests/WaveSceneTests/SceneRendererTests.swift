@@ -322,6 +322,22 @@ import WaveCore
             print("Drawing at \(width)x\(height) takes \(time * 1000) ms of GPU time")
             #expect(time < limit)
         }
+
+        // With the credits full over all that: the four lines, the title's box as wide as it gets.
+        let credited = SceneSettings(title: String(repeating: "Slow Meridian ", count: 8), artist: "Night Ferry",
+                                     album: "Harbour Hours", link: "soundcloud.com/night-ferry/slow-meridian")
+        let director = SceneDirector(score: busySong, settings: credited)
+        stage.renderer.updateLook(settings: credited)
+        stage.renderer.prepare(linger: 1, at: 603, states: { frame in
+            var state = director.state(frame: frame)
+            state.creditsLevel = 1
+            return state
+        }, waves: director.waves)
+        for (width, height, limit) in [(1920, 1080, 0.006), (3840, 2160, 0.020)] {
+            let time = stage.drawingTime(width: width, height: height)
+            print("Drawing at \(width)x\(height) with credits takes \(time * 1000) ms of GPU time")
+            #expect(time < limit)
+        }
     }
 }
 

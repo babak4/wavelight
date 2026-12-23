@@ -241,9 +241,12 @@ public final class SceneRenderer {
     /// room from top to bottom, and those there are stand together in the middle of the picture: one with nothing
     /// to show takes none, and the rest close up.
     private func creditLines(level: Float) -> [CreditLine] {
+        // A title too long for its box has a wider one, so that its letters stay the size of a short title's. The
+        // box grows in height with them, but the letters do not, and what is added is empty.
+        let titleWidth = min(0.5 / title.shrink, 0.9)
         // The width of each one's box, and its room, as shares of the picture's width and height.
         let lines: [(text: TextLine, width: Float, room: Float)] = [
-            (title, 0.5, 0.11), (artist, 0.36, 0.08), (album, 0.36, 0.08), (link, 0.42, 0.08),
+            (title, titleWidth, 0.11), (artist, 0.36, 0.08), (album, 0.36, 0.08), (link, 0.42, 0.08),
         ]
         let height = lines.reduce(0) { $0 + ($1.text.texture == nil ? 0 : $1.room) }
         // Heights are from the bottom of the picture up.

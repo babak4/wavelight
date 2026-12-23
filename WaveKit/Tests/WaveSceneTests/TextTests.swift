@@ -314,6 +314,63 @@ import WaveCore
         }
     }
 
+    /// A title too long for its box is given a wider one, rather than smaller letters.
+    @Test func longTitlesKeepTheirLettersInTheCredits() throws {
+        let long = "Harbour gulls over a quiet evening bay"
+        #expect(long.count == 38)
+        let stage = try Stage()
+        let ending = FrameState(creditsLevel: 1, fade: 0)
+        let short = stage.show(ending, text: SceneSettings(title: "Harbour bay", artist: "Harbour bay")).lines()
+
+        let lines = stage.show(ending, text: SceneSettings(title: long, artist: "Harbour bay")).lines()
+
+        try #require(lines.count == 2 && short.count == 2, "\(lines), \(short)")
+        #expect(abs(lines[0].size.y - short[0].size.y) < 0.004, "\(lines), \(short)")
+        #expect(lines[0].size.y > lines[1].size.y, "\(lines)")
+        #expect(lines[0].x.lowerBound > 0.02 && lines[0].x.upperBound < 0.98, "\(lines)")
+    }
+
+    /// A wider box is only for length: letters shrunk for their height must not grow out of their room.
+    @Test func tallTitlesStayInTheirRoom() throws {
+        let stage = try Stage()
+        // Marks stacked above and below, which have to be made a fifth of the size to fit.
+        let tall = "Z" + String(repeating: "\u{30A}\u{302}\u{323}\u{32D}", count: 6)
+
+        let lines = stage.show(FrameState(creditsLevel: 1, fade: 0), text: SceneSettings(title: tall)).lines()
+
+        let first = try #require(lines.first), last = try #require(lines.last)
+        #expect(last.y.upperBound - first.y.lowerBound < 0.11, "\(lines)")
+    }
+
+    @Test func theAddressIsAsBrightAsTheArtist() throws {
+        let stage = try Stage()
+        let shown = stage.show(FrameState(creditsLevel: 1, fade: 0), text: credited)
+        let lines = shown.lines()
+        try #require(lines.count == 4, "\(lines)")
+
+        let brightest = lines.map { shown.brightest(of: $0) }
+
+        #expect(abs(brightest[3] - brightest[1]) < 0.02, "\(brightest)")
+        #expect(brightest[2] < brightest[1] - 0.08, "\(brightest)")
+    }
+
+    /// The title has a soft blue light around it, and the other lines have none.
+    @Test func onlyTheTitleGlowsInTheCredits() throws {
+        let stage = try Stage()
+        let shown = stage.show(FrameState(creditsLevel: 1, fade: 0),
+                               text: SceneSettings(title: "I", artist: "I", album: "I", link: "I"))
+        let lines = shown.lines()
+        try #require(lines.count == 4, "\(lines)")
+
+        // Just clear of the letter, to its left.
+        let beside = lines.map { line in
+            shown.average(of: Area(x: line.x.lowerBound - 0.004..<line.x.lowerBound - 0.002, y: line.y))
+        }
+
+        #expect(beside[0].z > 0.02 && beside[0].z > 1.5 * beside[0].x, "\(beside)")
+        #expect(beside.dropFirst().allSatisfy { $0 == SIMD3() }, "\(beside)")
+    }
+
     /// The album and address can change too, while the picture fades, and the ink carries on.
     @Test func creditsTakeUpNewText() throws {
         var before = credited, after = credited
@@ -435,6 +492,18 @@ private extension Picture {
             }
         }
         return lines
+    }
+
+    /// The brightest pixel in part of the picture: the average of its red, green and blue.
+    func brightest(of area: Area) -> Float {
+        var most = 0
+        for row in Int(area.y.lowerBound * Double(height))..<Int(area.y.upperBound * Double(height)) {
+            for column in Int(area.x.lowerBound * Double(width))..<Int(area.x.upperBound * Double(width)) {
+                let pixel = (row * width + column) * 4
+                most = max(most, (0..<3).reduce(0) { $0 + Int(bytes[pixel + $1]) })
+            }
+        }
+        return Float(most) / (3 * 255)
     }
 
     func average(of area: Area) -> SIMD3<Float> {
