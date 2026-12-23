@@ -24,9 +24,6 @@ func hitRises(_ samples: [Float]) -> (kicks: [Rise], hits: [Rise]) {
 
 // MARK: - Rises
 
-/// Seconds from one frame of the spectrograms used here to the next.
-private let frameTime = 0.01
-
 /// A sudden rise in the level of a band of frequencies.
 struct Rise: Sendable {
     /// The frame at which the level climbs fastest, which is where the sound begins. A caller joining pieces

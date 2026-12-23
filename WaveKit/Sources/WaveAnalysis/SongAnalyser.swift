@@ -5,16 +5,17 @@ import WaveCore
 /// and what each found is taken up to the middle of the overlap, well away from where it had to guess what came
 /// before or after.
 private let blockSeconds = 30.0
-private let overlapSeconds = 2.0
+/// From where a block starts to the cut between it and the one before. What was already sounding has settled by
+/// then, so no note is taken from where it would look new.
+private let cutIn = noteSettlingTime
+private let overlapSeconds = 2 * cutIn
 /// Blocks analysed at once. Each is heavy on memory while it is worked on, and three keep the whole analysis
 /// to about half a gigabyte.
 private let blocksAtOnce = 3
 
 private let blockLength = Int(blockSeconds * outputRate)
 private let blockHop = blockLength - Int(overlapSeconds * outputRate)
-/// From where a block starts to the cut between it and the one before.
-private let cutIn = overlapSeconds / 2
-/// A note is not found at quite the same time in two blocks, so the later one is heard from this much before
+/// A note is not found at quite the same time in two blocks, so the earlier one is heard until this much after
 /// the cut, and what both heard is then taken once.
 private let noteLeeway = 0.03
 
@@ -69,10 +70,10 @@ private struct Findings: Sendable {
 }
 
 private func findings(in samples: [Float], isFirst: Bool, isLast: Bool) throws -> Findings {
-    /// The part taken from this block of something with `rate` entries a second.
-    func part(rate: Double) -> Range<Int> {
-        let start = isFirst ? 0 : Int(cutIn * rate)
-        let end = isLast ? Int.max : Int((blockSeconds - cutIn) * rate)
+    /// The part taken from this block of something with an entry every `step` samples.
+    func part(step: Int) -> Range<Int> {
+        let start = isFirst ? 0 : Int(cutIn * outputRate) / step
+        let end = isLast ? Int.max : Int((blockSeconds - cutIn) * outputRate) / step
         return start..<end
     }
 
@@ -85,8 +86,8 @@ private func findings(in samples: [Float], isFirst: Bool, isLast: Bool) throws -
     let meanSquares = meanSquares(samples)
 
     // Hits are found in exactly the same frames by both blocks, and the curves have the same entries.
-    let frames = part(rate: 100), entries = part(rate: 10).clamped(to: pads.indices)
-    let from = isFirst ? 0 : cutIn - noteLeeway, to = isLast ? .infinity : blockSeconds - cutIn
+    let frames = part(step: hopSamples), entries = part(step: curveStep).clamped(to: pads.indices)
+    let from = isFirst ? 0 : cutIn, to = isLast ? .infinity : blockSeconds - cutIn + noteLeeway
     return Findings(
         notes: notes.filter { $0.time >= from && $0.time < to },
         kicks: drums.kicks.filter { frames.contains($0.frame) },
@@ -109,8 +110,8 @@ private func score(of blocks: [Findings], duration: Double) -> Score {
         zip(blocks, starts).flatMap { block, start in
             block[keyPath: rises].map { rise in
                 var rise = rise
-                // A block starts on a whole number of the spectrograms' frames, which are 480 samples apart.
-                rise.frame += start / 480
+                // A block starts on a whole number of the spectrograms' frames.
+                rise.frame += start / hopSamples
                 return rise
             }
         }

@@ -100,7 +100,9 @@ private let harmonicLimits: [Float] = [1, 0.7, 0.5, 0.35, 0.25]
 /// lowest note.
 private func pitches(of found: [Tone]) -> [Double] {
     var tones = found
-    for (number, tone) in tones.enumerated() {
+    for number in tones.indices {
+        // As it is by now: what was only an overtone of a lower tone has nothing of its own to claim.
+        let tone = tones[number]
         for (index, limit) in harmonicLimits.enumerated() {
             let wanted = tone.frequency * Double(index + 2)
             for other in number + 1..<tones.count where abs(tones[other].frequency / wanted - 1) < 0.02 {

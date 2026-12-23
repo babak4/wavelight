@@ -2,8 +2,6 @@ import Accelerate
 import Foundation
 import WaveCore
 
-private let hop = Int(outputRate) / 100
-
 /// Samples at the start of a stretch of sound, other than a song's first, in which what was already sounding
 /// looks new, as nothing is known of what came before. A caller that analyses a song in pieces must overlap
 /// them by more than this, and drop the candidates this close to the start of each piece after the first.
@@ -264,9 +262,9 @@ private func gap(of frequency: Double, in samples: [Float], before start: Int, l
 /// taken out of `samples`.
 private func peaks(in samples: [Float], at frame: Int, length: Int, _ s: Spectrogram, _ transform: Transform,
                    _ taken: [Float]) -> [Peak] {
-    let start = frame * hop
+    let start = frame * hopSamples
     let after = spectrum(of: samples, from: start, length: length, transform)
-    let before = spectrum(of: samples, from: start - shortestPiece - hop / 2, length: shortestPiece, transform)
+    let before = spectrum(of: samples, from: start - shortestPiece - hopSamples / 2, length: shortestPiece, transform)
     // Taking away a drum is never quite exact.
     let drum = taken.isEmpty ? [] : spectrum(of: taken, from: start, length: length, transform)
 
@@ -366,7 +364,7 @@ private func overtones(of frequency: Double, among peaks: [Peak], after number: 
 /// What may be notes among what begins at `onset`, MIDI 28-100.
 private func candidates(in samples: [Float], at onset: Int, until next: Int, _ s: Spectrogram,
                         _ transform: Transform, _ taken: [Float]) -> [NoteCandidate] {
-    let length = min(max((next - onset) * hop, shortestPiece), longestPiece)
+    let length = min(max((next - onset) * hopSamples, shortestPiece), longestPiece)
     var peaks = peaks(in: samples, at: onset, length: length, s, transform, taken)
     let loudest = peaks.map(\.amplitude).max() ?? 0
     var found: [NoteCandidate] = []
@@ -387,7 +385,7 @@ private func candidates(in samples: [Float], at onset: Int, until next: Int, _ s
     func struck(_ number: Int) -> Float {
         let peak = peaks[number]
         if peak.swells, shares[number] < 0.8 { return 1 }
-        let score = suddenness(of: peak.frequency, in: samples, at: onset * hop)
+        let score = suddenness(of: peak.frequency, in: samples, at: onset * hopSamples)
             + (peak.gain < 1 ? 0.4 : 0.17) * log2(min(max(peak.gain, 0.25), 16)) - 0.25 * min(shares[number], 2)
         return min(max((score - 1.84) / 0.12 + 0.5, 0), 1)
     }

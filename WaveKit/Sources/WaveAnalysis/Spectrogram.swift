@@ -2,7 +2,9 @@ import Accelerate
 import Foundation
 
 /// Samples between the centres of neighbouring frames: 0.01 s.
-private let hopSamples = Int(outputRate) / 100
+let hopSamples = Int(outputRate) / 100
+/// The same in seconds.
+let frameTime = Double(hopSamples) / outputRate
 
 /// How loud each frequency is, moment by moment.
 struct Spectrogram {
@@ -104,7 +106,7 @@ func spectrogram(_ samples: [Float], window: Int) -> Spectrogram {
         vDSP.multiply(2 / Float(window), magnitudes, result: &magnitudes)
         return magnitudes
     }
-    return Spectrogram(hop: Double(hopSamples) / outputRate, window: window, frames: frames)
+    return Spectrogram(hop: frameTime, window: window, frames: frames)
 }
 
 /// Separates held sounds from hits. A held sound stays at one frequency as time passes, so it survives a

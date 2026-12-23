@@ -22,6 +22,27 @@ private func isPlayed(_ note: NoteEvent, by found: NoteEvent) -> Bool {
     abs(found.time - note.time) <= 0.03 && abs(found.pitch - note.pitch) <= 1
 }
 
+/// Chords spread over more than two octaves, the upper notes a little softer than the lowest. They are not all
+/// overtones of it, though each has a place among them.
+@Test(arguments: [[45.0, 69, 76], [48, 72, 79], [48, 67, 76]])
+func hearsAChordVoicedAcrossOctaves(chord: [Double]) {
+    var samples = [Float](repeating: 0, count: 48_000 * 10)
+    for (number, pitch) in chord.enumerated() {
+        let frequency = 440 * pow(2, (pitch - 69) / 12)
+        let level = number == 0 ? 0.1 : 0.08
+        for index in samples.indices {
+            let time = Double(index) / 48_000
+            let wave = (1...10).reduce(0) { $0 + sin(2 * .pi * frequency * Double($1) * time) / Double($1) }
+            samples[index] += Float(level * min(time / 0.5, 1) * wave)
+        }
+    }
+    let pad = trackPads(samples)[50]
+    #expect(pad.pitches.count == 3, "\(pad.pitches)")
+    for pitch in chord {
+        #expect(pad.pitches.contains { abs($0 - pitch) <= 0.5 }, "\(pitch): \(pad.pitches)")
+    }
+}
+
 @Test func followsPads() async throws {
     let song = TestSong.padsOnly()
     let score = try await analyse(song)
@@ -96,6 +117,8 @@ private func isPlayed(_ note: NoteEvent, by found: NoteEvent) -> Bool {
     let score = try await analyse(song)
     let kicks = match(score.kicks.map(\.time), song.truth.kicks.map(\.time), within: 0.03)
     #expect(kicks.missed == 0 && kicks.extra == 0)
+    // There is nothing to hit but the drum, at the joins or anywhere else.
+    #expect(score.hits.isEmpty, "\(score.hits)")
     #expect(score.kicks.map(\.time) == score.kicks.map(\.time).sorted())
     #expect(score.pads.count == 700 && score.loudness.count == 700)
 }
@@ -107,8 +130,9 @@ private func isPlayed(_ note: NoteEvent, by found: NoteEvent) -> Bool {
     let faint = loud.samples.map { $0 * 0.05 }
     song.samples += faint
     let score = try await analyse(song)
-    #expect(match(score.hits.map(\.time), loud.truth.hits.map(\.time), within: 0.03).missed == 0)
-    #expect(score.hits.allSatisfy { $0.time < loud.truth.duration }, "\(score.hits.filter { $0.time >= loud.truth.duration })")
+    // One of the loud clicks falls just where two blocks meet, at 29 s: it is to be heard once.
+    let hits = match(score.hits.map(\.time), loud.truth.hits.map(\.time), within: 0.03)
+    #expect(hits.missed == 0 && hits.extra == 0, "\(hits.missed) missed, \(hits.extra) extra")
 }
 
 @Test func fullMixMeetsTheBar() async throws {
