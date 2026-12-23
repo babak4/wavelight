@@ -149,7 +149,7 @@ private struct Peak {
     let prominence: Float
     /// The energy around it and its overtones, just after the onset over just before.
     let gain: Float
-    /// Whether it swelled up where nothing had sounded for a while.
+    /// Whether it swelled up after a gap.
     let swells: Bool
 }
 
@@ -250,10 +250,13 @@ private func climb(of frequency: Double, in samples: [Float], at start: Int) -> 
     return levels.indices.dropFirst().reduce(0) { max($0, levels[$1] - levels[$1 - 1]) } / max(vDSP.maximum(levels), 1e-9)
 }
 
-/// The most that a frequency has reached in the second before `frame`.
-private func loudest(of frequency: Double, before frame: Int, _ s: Spectrogram) -> Float {
-    let bin = Int((frequency * Double(s.window) / outputRate).rounded())
-    return (max(frame - 100, 0)..<max(frame - 2, 0)).reduce(0) { max($0, vDSP.maximum(s.frames[$1][bin - 1...bin + 1])) }
+/// The least that is heard of a frequency in the 0.15 s before an onset, over the most in the 0.1 s after it.
+/// Between two notes there is next to nothing. Its overtones are counted in, as vibrato and detune leave one of
+/// them sounding. A `low` note is looked at by itself, in a longer window, or its neighbours would be heard too.
+private func gap(of frequency: Double, in samples: [Float], before start: Int, low: Bool) -> Float {
+    let all = levels(of: frequency, in: samples, at: (-15...10).map { start + $0 * 480 }, window: low ? 4096 : 1024)
+    let together = low ? all[0] : all[0].indices.map { index in sqrt(all.reduce(0) { $0 + $1[index] * $1[index] }) }
+    return vDSP.minimum(together[...15]) / max(vDSP.maximum(together[15...]), 1e-9)
 }
 
 /// The peaks between 40 Hz and 6 kHz after the onset at `frame`, lowest first. `taken` is the drums that were
@@ -321,8 +324,13 @@ private func peaks(in samples: [Float], at frame: Int, length: Int, _ s: Spectro
         let gain = energy(soon, frequency) / max(energy(before, frequency), 1e-12)
         let wide = max(8, Int((frequency * 0.3 / binWidth).rounded()))
         let around = vDSP.mean(after[max(bin - wide, 0)..<bin + wide])
-        // A note may swell up in a tenth of a second, where nothing at its pitch has sounded for a while.
-        let swells = gain > 8 && loudest(of: frequency, before: frame, s) < 0.4 * amplitude
+        // A note may swell up in a tenth of a second, after a moment without anything at its pitch.
+        // The gap between low notes is hard to see, and what else is near them fills it.
+        let low = frequency < 200
+        // Where a drum was louder, what is left of it may swell too.
+        let swells = own > 0.15 && gain > (low ? 4 : 16)
+            && (drum.isEmpty || vDSP.maximum(drum[bin - near...bin + near]) < amplitude)
+            && gap(of: frequency, in: samples, before: start, low: low) < (low ? 0.3 : 0.15)
             && climb(of: frequency, in: samples, at: start) > 0.2
         let fresh = max(min(new, amplitude), swells ? amplitude - vDSP.maximum(before[bin - near...bin + near]) : 0)
         return Peak(frequency: frequency, amplitude: amplitude,
@@ -377,7 +385,7 @@ private func candidates(in samples: [Float], at onset: Int, until next: Int, _ s
     /// sounds with vibrato, tremolo or detune, in made-up mixes.
     func struck(_ number: Int) -> Float {
         let peak = peaks[number]
-        if peak.swells { return 1 }
+        if peak.swells, shares[number] < 0.8 { return 1 }
         let score = suddenness(of: peak.frequency, in: samples, at: onset * hop)
             + (peak.gain < 1 ? 0.4 : 0.17) * log2(min(max(peak.gain, 0.25), 16)) - 0.25 * min(shares[number], 2)
         return min(max((score - 1.84) / 0.12 + 0.5, 0), 1)

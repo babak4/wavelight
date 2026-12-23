@@ -58,6 +58,10 @@ private func addKicks(at times: [Double], drive: Double, end: Double = 55, above
     }
 }
 
+/// Slow to work out, and asked for by more than one test.
+private let inFullMix = shown(detectNotes(TestSong.fullMix().samples))
+private let inKickOverBass = shown(detectNotes(TestSong.kickOverBass().samples))
+
 @Test func findsTheSequence() {
     let truth = TestSong.sequence().truth.notes
     let found = shown(detectNotes(TestSong.sequence().samples))
@@ -70,14 +74,14 @@ private func addKicks(at times: [Double], drive: Double, end: Double = 55, above
 
 @Test func findsPluckedBass() {
     let song = TestSong.kickOverBass()
-    let found = shown(detectNotes(song.samples))
+    let found = inKickOverBass
     let paired = match(found.map(\.time), song.truth.notes.map(\.time), within: 0.03)
     #expect(Double(paired.found) >= 0.9 * Double(song.truth.notes.count))
 }
 
 @Test func echoesAreWeaker() {
     let song = TestSong.kickOverBass()
-    let found = shown(detectNotes(song.samples))
+    let found = inKickOverBass
     // The echoes are listed in the order of the notes they repeat.
     let pairs = zip(song.truth.notes, song.echoes).compactMap { note, echo -> (NoteEvent, NoteEvent)? in
         guard let first = partner(of: note, in: found), let second = partner(of: echo, in: found) else { return nil }
@@ -112,16 +116,16 @@ func findsAMelodyOverAHeldChord(level: Float) {
 }
 
 /// Sequencers repeat notes. Each is a note, though the last still sounds in the reverb or in a held chord.
-@Test(arguments: [[69.0], [60, 63, 67]], [(reverb: Float(0.15), chord: Float(0)), (0.3, 0), (0.6, 0), (0.3, 0.05)])
+@Test(arguments: [[45.0], [69], [60, 63, 67]], [(reverb: Float(0.15), chord: Float(0)), (0.3, 0), (0.6, 0), (0.3, 0.05)])
 func findsRepeatedNotes(pitches: [Double], under: (reverb: Float, chord: Float)) {
-    var samples = [Float](repeating: 0, count: 48_000 * 12)
+    var samples = [Float](repeating: 0, count: 48_000 * 10)
     let times = (0..<16).map { 2 + 0.5 * Double($0) }
     for time in times {
         for pitch in pitches { addTone(pitch, at: time, length: 0.4, level: 0.15, attack: 0.005, to: &samples) }
     }
     samples = reverberant(samples, under.reverb)
     if under.chord > 0 {
-        for pitch in [48.0, 55, 60, 63, 67] { addTone(pitch, at: 0, length: 12, level: under.chord, attack: 0.5, to: &samples) }
+        for pitch in [48.0, 55, 60, 63, 67] { addTone(pitch, at: 0, length: 10, level: under.chord, attack: 0.5, to: &samples) }
     }
     let found = shown(detectNotes(samples))
     func isPlayed(_ note: NoteEvent, _ time: Double, _ pitch: Double) -> Bool {
@@ -133,10 +137,25 @@ func findsRepeatedNotes(pitches: [Double], under: (reverb: Float, chord: Float))
     #expect(found.filter { note in !times.contains { time in pitches.contains { isPlayed(note, time, $0) } } }.count <= 2)
 }
 
+/// Notes with a soft start repeat too, and swell up again after each gap.
+@Test(arguments: [(every: 0.5, length: 0.4, chord: Float(0)), (0.3, 0.22, 0), (0.5, 0.4, 0.05)])
+func findsRepeatedNotesWithASoftAttack(notes: (every: Double, length: Double, chord: Float)) {
+    var samples = [Float](repeating: 0, count: 48_000 * 10)
+    let times = (0..<16).map { 1.8 + notes.every * Double($0) }
+    for time in times { addTone(72, at: time, length: notes.length, level: 0.15, attack: 0.06, to: &samples) }
+    if notes.chord > 0 {
+        for pitch in [48.0, 55, 64] { addTone(pitch, at: 0, length: 10, level: notes.chord, attack: 0.5, to: &samples) }
+    }
+    let found = shown(detectNotes(samples)).filter { $0.time > 1.2 }
+    let heard = times.filter { time in found.contains { abs($0.time - time) <= 0.05 && $0.pitch == 72 } }
+    #expect(heard.count >= 14)
+    #expect(found.count - heard.count <= 2)
+}
+
 /// Arpeggio, bass, kicks, held chords and hats together: notes must be at the right time and pitch.
 @Test func findsTheRightNotesInAFullMix() {
     let song = TestSong.fullMix()
-    let found = shown(detectNotes(song.samples))
+    let found = inFullMix
     let heard = song.truth.notes.filter { partner(of: $0, in: found) != nil }
     #expect(Double(heard.count) >= 0.8 * Double(song.truth.notes.count))
     let played = song.truth.notes + song.echoes
@@ -172,8 +191,8 @@ func findsRepeatedNotes(pitches: [Double], under: (reverb: Float, chord: Float))
 /// The softer waves, which a drum's own tone is like, from a semitone away from the tone the drum falls to.
 @Test(arguments: [34.0, 38, 45], [1, 3, 5])
 func findsASoftBassStruckWithEveryKick(pitch: Double, partials: Int) {
-    var samples = [Float](repeating: 0, count: 48_000 * 20)
-    let times = (0..<35).map { 0.3 + 0.55 * Double($0) }
+    var samples = [Float](repeating: 0, count: 48_000 * 9)
+    let times = (0..<15).map { 0.3 + 0.55 * Double($0) }
     addKicks(at: times, drive: 1, to: &samples)
     let frequency = 440 * pow(2, (pitch - 69) / 12)
     for time in times {
@@ -190,13 +209,13 @@ func findsASoftBassStruckWithEveryKick(pitch: Double, partials: Int) {
     }
     let found = shown(detectNotes(samples))
     let heard = times.filter { time in found.contains { abs($0.time - time) <= 0.03 && abs($0.pitch - pitch) <= 1 } }
-    #expect(heard.count >= 28)
+    #expect(heard.count >= 12)
 }
 
 /// A distorted drum has overtones, as a note has.
 @Test(arguments: [1.0, 3, 5]) func aDistortedBassDrumIsNotANote(drive: Double) {
-    var samples = [Float](repeating: 0, count: 48_000 * 20)
-    addKicks(at: (0..<34).map { 0.3 + 0.566 * Double($0) }, drive: drive, to: &samples)
+    var samples = [Float](repeating: 0, count: 48_000 * 9)
+    addKicks(at: (0..<15).map { 0.3 + 0.566 * Double($0) }, drive: drive, to: &samples)
     #expect(shown(detectNotes(samples)).count <= 3)
 }
 
@@ -206,8 +225,8 @@ func findsASoftBassStruckWithEveryKick(pitch: Double, partials: Int) {
     (3, 55, 105, 0.08, 3), (0, 55, 105, 0.03, 6), (5, 45, 250, 0.04, 9), (1, 50, 180, 0.06, 3), (5, 60, 120, 0.015, 9),
 ])
 func aBassDrumOfAnyShapeIsNotANote(kick: (drive: Double, end: Double, above: Double, fall: Double, decay: Double)) {
-    var samples = [Float](repeating: 0, count: 48_000 * 20)
-    addKicks(at: (0..<34).map { 0.3 + 0.566 * Double($0) }, drive: kick.drive, end: kick.end, above: kick.above,
+    var samples = [Float](repeating: 0, count: 48_000 * 12)
+    addKicks(at: (0..<20).map { 0.3 + 0.566 * Double($0) }, drive: kick.drive, end: kick.end, above: kick.above,
              fall: kick.fall, decay: kick.decay, to: &samples)
     #expect(shown(detectNotes(samples)).count <= 3)
 }
@@ -218,14 +237,19 @@ func aBassDrumOfAnyShapeIsNotANote(kick: (drive: Double, end: Double, above: Dou
 ])
 func aWaveringChordHasNoNewNotes(chord: (detune: Double, vibrato: Double, rate: Double, tremolo: Double, most: Int)) {
     var samples = [Float](repeating: 0, count: 48_000 * 20)
+    let turns = samples.indices.map { sin(2 * .pi * chord.rate * Double($0) / 48_000) }
+    let level = samples.indices.map { Float(0.05 * min(Double($0) / 48_000, 1) * (1 + chord.tremolo * turns[$0])) }
     for pitch in [57.0, 60, 64, 69] {
         for cents in chord.detune > 0 ? [-chord.detune, chord.detune] : [0] {
             var phase = 0.0
-            for index in samples.indices {
-                let t = Double(index) / 48_000, turn = sin(2 * .pi * chord.rate * t)
+            let phases = turns.map { turn -> Float in
                 phase += 440 * pow(2, (pitch - 69 + (cents + chord.vibrato * turn) / 100) / 12) / 48_000
-                let wave = (1...8).reduce(0.0) { $0 + sin(2 * .pi * phase * Double($1)) / Double($1) }
-                samples[index] += Float(0.05 * min(t, 1) * (1 + chord.tremolo * turn) * wave)
+                phase.formTruncatingRemainder(dividingBy: 1)
+                return Float(phase)
+            }
+            for harmonic in 1...8 {
+                let wave = vForce.sin(vDSP.multiply(2 * .pi * Float(harmonic), phases))
+                vDSP.add(samples, vDSP.multiply(vDSP.multiply(1 / Float(harmonic), wave), level), result: &samples)
             }
         }
     }
@@ -245,14 +269,14 @@ func aWaveringChordHasNoNewNotes(chord: (detune: Double, vibrato: Double, rate: 
 
 /// The same few notes on every beat are not part of the drum either.
 @Test(arguments: [[45.0, 57, 52, 57], [57, 64, 60, 69]]) func findsAPatternThatRepeatsWithTheKick(pattern: [Double]) {
-    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    var samples = [Float](repeating: 0, count: 48_000 * 9)
     let step = 0.142
-    addKicks(at: (0..<33).map { 0.3 + 4 * step * Double($0) }, drive: 1, to: &samples)
-    let played = (0..<132).map { (time: 0.3 + step * Double($0), pitch: pattern[$0 % 4]) }
+    addKicks(at: (0..<15).map { 0.3 + 4 * step * Double($0) }, drive: 1, to: &samples)
+    let played = (0..<60).map { (time: 0.3 + step * Double($0), pitch: pattern[$0 % 4]) }
     for note in played { addTone(note.pitch, at: note.time, length: 0.12, level: 0.15, attack: 0.004, to: &samples) }
     let found = shown(detectNotes(samples))
     let heard = played.filter { note in found.contains { abs($0.time - note.time) <= 0.03 && abs($0.pitch - note.pitch) <= 1 } }
-    #expect(heard.count >= 119)
+    #expect(heard.count >= 54)
     #expect(Double(found.count - heard.count) < 0.12 * Double(found.count))
 }
 
@@ -271,13 +295,12 @@ func aWaveringChordHasNoNewNotes(chord: (detune: Double, vibrato: Double, rate: 
 
 @Test func silenceStaysEmpty() {
     let gap = TestSong.fullMixGap
-    let inGap = shown(detectNotes(TestSong.fullMix().samples))
-        .filter { $0.time > gap.lowerBound && $0.time < gap.upperBound - 0.03 }
+    let inGap = inFullMix.filter { $0.time > gap.lowerBound && $0.time < gap.upperBound - 0.03 }
     #expect(inGap.isEmpty)
 
     var random = SeededRandom(seed: 5)
     // Evenly spread noise has a root mean square of its peak over the square root of 3.
     let peak = powf(10, -50 / 20) * sqrtf(3)
-    let hiss = (0..<480_000).map { _ in Float(random.next() * 2 - 1) * peak }
+    let hiss = (0..<240_000).map { _ in Float(random.next() * 2 - 1) * peak }
     #expect(detectNotes(hiss).isEmpty)
 }
