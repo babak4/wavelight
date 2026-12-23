@@ -276,31 +276,54 @@ private func writtenTag(_ identifier: AVMetadataIdentifier, orInfo key: String,
     return value
 }
 
+/// A real WAV file has some tens of chunks. A damaged one may seem to have millions: zeros read as one empty chunk
+/// after another.
+private let mostChunks = 500
+/// The bytes read of a text in a WAV file.
+private let longestText = 4_096
+
 /// A text from a WAV file's list of information, for what Core Audio leaves there: the album, for one.
-private func wavInfo(_ name: String, of url: URL) -> String? {
+/// `visit` is called for each chunk looked at, for the tests to count.
+func wavInfo(_ name: String, of url: URL, visit: () -> Void = {}) -> String? {
     guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
     defer { try? handle.close() }
     func read(_ count: Int) -> [UInt8]? {
         guard let data = try? handle.read(upToCount: count), data.count == count else { return nil }
         return [UInt8](data)
     }
+    var visited = 0
     /// The name and length of the chunk starting here, and where the one after it starts.
     func chunk() -> (name: String, length: Int, next: UInt64)? {
-        guard let header = read(8), let start = try? handle.offset() else { return nil }
+        guard visited < mostChunks, let header = read(8), let start = try? handle.offset() else { return nil }
+        visited += 1
+        visit()
         let length = header[4...].reversed().reduce(0) { $0 << 8 | Int($1) }
         // A chunk of an odd length is followed by a byte of padding.
         return (String(decoding: header[..<4], as: UTF8.self), length, start + UInt64(length + length % 2))
     }
 
-    guard chunk()?.name == "RIFF", read(4) == Array("WAVE".utf8) else { return nil }
-    while let outer = chunk() {
+    /// The chunk starting here, if that is before `end`.
+    func chunk(before end: UInt64) -> (name: String, length: Int, next: UInt64)? {
+        guard let offset = try? handle.offset(), offset < end else { return nil }
+        return chunk()
+    }
+
+    // The RIFF chunk holds all the others, and what lies past its end is not part of the file.
+    guard let riff = chunk(), riff.name == "RIFF", read(4) == Array("WAVE".utf8) else { return nil }
+    while let outer = chunk(before: riff.next) {
         if outer.name == "LIST", read(4) == Array("INFO".utf8) {
-            while let offset = try? handle.offset(), offset < outer.next, let entry = chunk() {
+            while let entry = chunk(before: min(outer.next, riff.next)) {
                 if entry.name == name {
-                    guard let bytes = read(min(entry.length, 4_096)) else { return nil }
+                    guard let bytes = read(min(entry.length, longestText)) else { return nil }
                     let text = bytes.prefix { $0 != 0 }
+                    // A text too long to be read whole may be cut inside a UTF-8 character, leaving up to 3 bytes
+                    // of it to drop.
+                    let isCut = entry.length > longestText && text.count == bytes.count
                     // Most programs now write UTF-8; older ones an old single-byte encoding.
-                    return String(bytes: text, encoding: .utf8) ?? String(bytes: text, encoding: .windowsCP1252)
+                    for dropped in 0...(isCut ? 3 : 0) {
+                        if let whole = String(bytes: text.dropLast(dropped), encoding: .utf8) { return whole }
+                    }
+                    return String(bytes: text, encoding: .windowsCP1252)
                 }
                 guard (try? handle.seek(toOffset: entry.next)) != nil else { return nil }
             }

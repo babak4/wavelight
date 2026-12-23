@@ -188,6 +188,73 @@ func readsTheAlbum(kind: String, album: String) async throws {
     #expect(song.album == (album == "  " ? nil : album))
 }
 
+/// A WAV file's chunk. `length` is what it says of itself, if not the truth.
+private func chunk(_ name: String, _ contents: Data, length: Int? = nil) -> Data {
+    Data(name.utf8) + littleEndian(length ?? contents.count) + contents + Data(count: contents.count % 2)
+}
+
+private func infoList(_ entries: Data) -> Data { chunk("LIST", Data("INFO".utf8) + entries) }
+
+/// A song with more after its sound, which the RIFF's size takes in or leaves out.
+private func wav(in folder: Folder, followedBy more: Data, counted: Bool = true) throws -> URL {
+    let url = try folder.write("untitled.wav")
+    var wav = try Data(contentsOf: url)
+    let size = wav.count + (counted ? more.count : 0) - 8
+    wav += more
+    wav.replaceSubrange(4..<8, with: littleEndian(size))
+    try wav.write(to: url)
+    return url
+}
+
+/// Zeros read as one empty chunk after another, and a damaged file may end in any amount of them.
+@Test(arguments: [true, false])
+func givesUpInALongTailOfZeros(counted: Bool) async throws {
+    let folder = try Folder()
+    let url = try wav(in: folder, followedBy: Data(count: 80_000), counted: counted)
+
+    var chunks = 0
+    #expect(wavInfo("IPRD", of: url) { chunks += 1 } == nil)
+    // A few hundred at the most, and past the end that the RIFF declares, none.
+    #expect((1...(counted ? 500 : 20)).contains(chunks), "\(chunks) chunks")
+    #expect(try await SongFile(url: url).album == nil)
+}
+
+@Test(arguments: [
+    // The file ends in the middle of the entry, of the list's name, and of a chunk's header.
+    infoList(Data("IPRD".utf8) + littleEndian(40) + Data("Night".utf8)),
+    Data("LIST".utf8) + littleEndian(40) + Data("IN".utf8),
+    Data("LIS".utf8),
+    // Lengths far past the end of the file.
+    chunk("junk", Data(), length: 0xFFFF_FFFF) + infoList(chunk("IPRD", Data("Night\0".utf8))),
+    infoList(chunk("IPRD", Data("Night".utf8), length: 0xFFFF_FFFF)),
+])
+func opensASongWithADamagedList(tail: Data) async throws {
+    let folder = try Folder()
+    let url = try wav(in: folder, followedBy: tail)
+
+    #expect(try await SongFile(url: url).album == nil)
+}
+
+/// Older programs write a single byte for an accented letter.
+@Test func readsAnAlbumInTheOldEncoding() async throws {
+    let folder = try Folder()
+    let album = try #require("Café – Nuit".data(using: .windowsCP1252))
+    let url = try wav(in: folder, followedBy: infoList(chunk("IPRD", album + [0])))
+
+    #expect(try await SongFile(url: url).album == "Café – Nuit")
+}
+
+/// Only the first 4,096 bytes are read, which may end inside a character of two, three or four.
+@Test(arguments: [("é", 4_095), ("€", 4_094), ("𝄞", 4_093)])
+func cutsALongAlbumBetweenCharacters(character: String, before: Int) async throws {
+    let folder = try Folder()
+    let start = String(repeating: "a", count: before)
+    let album = Data((start + character + "and more").utf8) + [0]
+    let url = try wav(in: folder, followedBy: infoList(chunk("IPRD", album)))
+
+    #expect(try await SongFile(url: url).album == start)
+}
+
 @Test func noAlbumWithoutATag() async throws {
     let folder = try Folder()
     let mp3 = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
