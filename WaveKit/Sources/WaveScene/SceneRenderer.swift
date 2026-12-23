@@ -193,10 +193,14 @@ public final class SceneRenderer {
 
         let state = states(frame)
         var ripples = simulation.recentDrops.compactMap(Ripple.init)
+        let waveLength = FrameState.waveCount * Waveform.windowCount
+        let waves = state.waves.isEmpty ? [Float](repeating: 0, count: waveLength) : state.waves
+        // The shader reads this many, whatever it is given.
+        precondition(waves.count == waveLength, "There are \(waves.count) points of sound, not \(waveLength)")
         var scene = Scene(
-            padRatios: state.padRatios, lightningPlace: state.lightningPlace,
+            lightningPlace: state.lightningPlace,
             time: Float(Double(frame) / Double(framesPerSecond)), lightning: state.lightning,
-            padLevel: state.padLevel, brightness: Self.brightness(loudness: state.loudness), fade: state.fade,
+            loudness: state.loudness, brightness: Self.brightness(loudness: state.loudness), fade: state.fade,
             frame: UInt32(frame), rippleCount: UInt32(ripples.count),
             // With no name, there is nothing to make way for it.
             titleProgress: title.texture == nil ? -1 : state.titleProgress,
@@ -209,6 +213,7 @@ public final class SceneRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&scene, length: MemoryLayout<Scene>.stride, index: 0)
         encoder.setFragmentBytes(ripples, length: ripples.count * MemoryLayout<Ripple>.stride, index: 1)
+        encoder.setFragmentBytes(waves, length: waves.count * MemoryLayout<Float>.stride, index: 2)
         encoder.setFragmentTexture(simulation.ink, index: 0)
         encoder.setFragmentTexture(title.texture ?? noText, index: 1)
         encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
@@ -237,9 +242,8 @@ final class FailureLog: Sendable {
 // These match the structures of the same names in Scene.metal.
 
 private struct Scene {
-    var padRatios: SIMD3<Float>
     var lightningPlace: SIMD2<Float>
-    var time, lightning, padLevel, brightness, fade: Float
+    var time, lightning, loudness, brightness, fade: Float
     var frame, rippleCount: UInt32
     var titleProgress, artistLevel, pictureWidth: Float
 }

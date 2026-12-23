@@ -42,7 +42,7 @@ import WaveCore
 
         // The scene still draws, just as it does with no name to make way for.
         let stage = try Stage()
-        let state = FrameState(padLevel: 1, loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
+        let state = FrameState(waves: sineWaves, loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
         var bare = state
         bare.titleProgress = -1
         bare.artistLevel = 0
@@ -178,26 +178,28 @@ import WaveCore
         // It moves 1.62 widths of the picture in all, at a constant speed.
         #expect(early.centre.x > 0.75)
         #expect(late.centre.x < 0.25)
-        // With no pad it keeps a level line, 0.118 above the horizon.
-        #expect(abs(middle.centre.y - (1 - 0.718)) < 0.03, "\(middle)")
+        // At full loudness it glides 0.225 above the horizon.
+        #expect(abs(middle.centre.y - (1 - 0.825)) < 0.03, "\(middle)")
     }
 
-    @Test func titleRidesThePadsWave() throws {
+    @Test(arguments: [(0, 0.155), (1, 0.225)] as [(Float, Double)])
+    func titleRisesWithLoudnessAndNotWithTheWaves(loudness: Float, aboveHorizon: Double) throws {
         let stage = try Stage()
-        func height(padLevel: Float, progress: Float) throws -> Double {
-            let state = FrameState(padLevel: padLevel, loudness: 1, titleProgress: progress)
+        func height(waves: [Float], progress: Float) throws -> Double {
+            let state = FrameState(waves: waves, loudness: loudness, titleProgress: progress)
             var bare = state
             bare.titleProgress = -1
-            // Above the pad's lines, where only the title differs.
+            // Only the title differs.
             let area = stage.show(state, text: SceneSettings(title: "I"))
                 .area(changedFrom: stage.show(bare), rows: 0..<0.4)
-            return try #require(area).centre.y
+            return 1 - (try #require(area)).centre.y - 0.6
         }
-        let level = try [0.4, 0.5, 0.6].map { try height(padLevel: 0, progress: $0) }
-        let riding = try [0.4, 0.5, 0.6].map { try height(padLevel: 1, progress: $0) }
+        let heights = try [[], sineWaves].flatMap { waves in
+            try [0.4, 0.5, 0.6].map { try height(waves: waves, progress: $0) }
+        }
 
-        #expect(level.max()! - level.min()! < 0.01, "\(level)")
-        #expect(riding.max()! - riding.min()! > 0.02, "\(riding)")
+        #expect(heights.max()! - heights.min()! < 0.01, "\(heights)")
+        #expect(heights.allSatisfy { abs($0 - aboveHorizon) < 0.015 }, "\(heights)")
     }
 
     @Test func titleReflectsInTheWater() throws {
@@ -209,26 +211,29 @@ import WaveCore
             .area(changedFrom: stage.show(bare), rows: 0.4..<1)
 
         // The horizon is 0.4 of the way down, and the title as far above it as its reflection is below.
-        #expect(abs(try #require(area).centre.y - (1 - 0.482)) < 0.04, "\(String(describing: area))")
+        #expect(abs(try #require(area).centre.y - (1 - 0.375)) < 0.04, "\(String(describing: area))")
     }
 
     @Test func artistRestsOnTheWaterAtTheCentre() throws {
         let stage = try Stage()
-        let settings = SceneSettings(artist: "Artist Name")
-        let bare = stage.show(FrameState(loudness: 1))
-        let faint = stage.show(FrameState(loudness: 1, artistLevel: 0.25), text: settings)
-        let strong = stage.show(FrameState(loudness: 1, artistLevel: 1), text: settings)
+        // The waves' reflection dims behind a name, so compare with a full stop shown just as strongly.
+        func show(_ artist: String, at level: Float) -> Picture {
+            stage.show(FrameState(loudness: 1, artistLevel: level), text: SceneSettings(artist: artist))
+        }
+        let bare = show(".", at: 1)
+        let faint = show("Artist Name", at: 0.25), faintBare = show(".", at: 0.25)
+        let strong = show("Artist Name", at: 1)
 
         let area = try #require(strong.area(changedFrom: bare, rows: 0..<1))
         #expect(abs(area.centre.x - 0.5) < 0.01, "\(area)")
         #expect(abs(area.centre.y - 0.47) < 0.02, "\(area)")
         #expect(area.size.x > 0.15 && area.size.x < 0.4, "\(area)")
-        #expect(strong.greatestRise(from: bare) > 2 * faint.greatestRise(from: bare))
+        #expect(strong.greatestRise(from: bare) > 2 * faint.greatestRise(from: faintBare))
     }
 
-    @Test func padsReflectionDimsBehindTheArtist() throws {
+    @Test func wavesReflectionDimsBehindTheArtist() throws {
         let stage = try Stage()
-        let state = FrameState(padLevel: 1, loudness: 1)
+        let state = FrameState(waves: sineWaves, loudness: 1)
         var named = state
         named.artistLevel = 0.5
         let bare = stage.show(state)

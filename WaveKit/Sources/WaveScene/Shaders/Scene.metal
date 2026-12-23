@@ -11,14 +11,17 @@ constexpr sampler mipped(coord::normalized, address::clamp_to_edge, filter::line
 /// How far up the picture the horizon is.
 constant float horizon = 0.6;
 
+/// The lines of sound on the horizon, and the points in each: `FrameState.waveCount` and `Waveform.windowCount`.
+constant int waveCount = 4;
+constant int wavePoints = 240;
+
 struct Scene {
-    /// Frequencies of the pad's pitches as multiples of the lowest.
-    float3 padRatios;
     float2 lightningPlace;
     /// Seconds of song time.
     float time;
     float lightning;
-    float padLevel;
+    /// Of the whole song at this moment, 0...1.
+    float loudness;
     /// Of the sky and water, for the loudness of the song.
     float brightness;
     /// Of the whole picture.
@@ -66,32 +69,44 @@ static float3 clouds(float2 p, float lit, constant Scene &scene) {
     return colour + float3(0.34, 0.42, 0.95) * scene.lightning * glow * (0.12 + 0.55 * edge * (1 - cover * 0.5)) * lit;
 }
 
-// MARK: - Pad
+// MARK: - Waves
 
-/// The pad's waveform slowed down, about -1...1.
-static float padWave(float x, float phase, constant Scene &scene) {
-    x *= 2 * M_PI_F;
-    float3 ratios = scene.padRatios;
-    return (sin(x * ratios.x * 2 + phase) + 0.7 * sin(x * ratios.y * 2 - phase * 1.31)
-            + 0.55 * sin(x * ratios.z * 2 + phase * 0.77) + 0.25 * sin(x * ratios.x * 6 - phase * 1.9)) / 2.5;
-}
+/// How strongly each line shows: this frame's sound, and then ever earlier ones.
+constant float waveStrengths[waveCount] = { 1, 0.5, 0.3, 0.18 };
 
-/// How high the pad's waves may rise across the picture: nothing at its edges.
-static float padReach(float x) {
+/// How high the waves may rise across the picture: nothing at its edges.
+static float waveReach(float x) {
     return pow(max(0.0, sin(M_PI_F * saturate(x))), 0.6);
 }
 
-/// Four glowing lines that follow the pad's waveform.
-static float3 padLines(float2 p, constant Scene &scene) {
+/// Four glowing lines that follow the song's sound. `waves` holds the points of each in turn, -1...1.
+static float3 waveLines(float2 p, constant Scene &scene, constant float *waves) {
+    // The points are spread over the full width, with a Catmull-Rom curve through them: what each of the four
+    // around here counts for, and how fast that changes from one point to the next.
+    float x = saturate(p.x);
+    float along = x * (wavePoints - 1);
+    int point = min(int(along), wavePoints - 2);
+    float t = along - point, t2 = t * t, t3 = t2 * t;
+    float4 weights = float4(-t3 + 2 * t2 - t, 3 * t3 - 5 * t2 + 2, -3 * t3 + 4 * t2 + t, t3 - t2) / 2;
+    float4 slopes = float4(-3 * t2 + 4 * t - 1, 9 * t2 - 10 * t, -9 * t2 + 8 * t + 1, 3 * t2 - 2 * t) / 2;
+    int4 around = clamp(point + int4(-1, 0, 1, 2), 0, wavePoints - 1);
+
+    float reach = waveReach(x);
+    float reachSlope = 0.6 * M_PI_F * cos(M_PI_F * x) * reach / max(sin(M_PI_F * x), 0.001);
+
     float3 colour = 0;
-    float reach = padReach(p.x) * scene.padLevel;
-    for (int line = 0; line < 4; line++) {
-        float wave = padWave(p.x * (1 + line * 0.13) + line * 0.07, scene.time * (0.9 + line * 0.23) + line, scene);
-        float away = abs(p.y - (horizon + 0.055 + wave * (0.075 - line * 0.012) * reach));
+    for (int line = 0; line < waveCount; line++) {
+        constant float *window = waves + line * wavePoints;
+        float4 near = float4(window[around.x], window[around.y], window[around.z], window[around.w]);
+        float value = dot(weights, near);
+        float height = horizon + 0.10 + value * 0.09 * reach;
+        // Measured square to the line, so that it is as thick where it is steep as where it is flat.
+        float slope = 0.09 * (dot(slopes, near) * (wavePoints - 1) * reach + value * reachSlope) / aspect;
+        float away = abs(p.y - height) / sqrt(1 + slope * slope);
         float light = exp(-away * away * 220000) * 0.85 + exp(-away * 46) * 0.10;
-        colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), line / 3.0) * light * (1 - line * 0.2);
+        colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), line / 3.0) * light * waveStrengths[line];
     }
-    return colour * scene.padLevel;
+    return colour * (0.35 + 0.65 * scene.loudness);
 }
 
 // MARK: - Title and artist name
@@ -116,13 +131,14 @@ static float sharpLevel(texture2d<float> text, float width, constant Scene &scen
     return max(log2(text.get_width() / (width * scene.pictureWidth)) - 0.5, 0.0);
 }
 
-/// The song title, riding the pad's first wave from right to left, and glowing.
+/// The song title, gliding above the waves from right to left, a little higher when the song is loud, and
+/// glowing.
 static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     if (scene.titleProgress < 0) { return 0; }
     const float width = 0.62;
-    float wave = padWave(p.x, scene.time * 0.9, scene) * scene.padLevel * 0.075 * padReach(p.x);
     // From just off the right edge to just off the left.
-    float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress), horizon + 0.118 + wave);
+    float2 centre = float2(mix(1 + width / 2, -width / 2, scene.titleProgress),
+                           horizon + 0.155 + 0.07 * scene.loudness);
     // The glow is a mip level 128 texels wide.
     float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
         + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
@@ -136,7 +152,7 @@ static float3 artistName(float2 p, float swell, constant Scene &scene, texture2d
     return float3(0.62, 0.74, 1) * cover * scene.artistLevel;
 }
 
-/// How much of the pad lines' reflection shows: much less behind the artist name.
+/// How much of the waves' reflection shows: much less behind the artist name.
 static float behindArtist(float2 p, constant Scene &scene) {
     float2 away = (p - artistPlace) / float2(0.19, 0.05);
     away *= away;
@@ -176,14 +192,14 @@ static float4 inkLight(float2 place, texture2d<float> ink) {
 
 // MARK: - Picture
 
-static float3 skyPicture(float2 p, constant Scene &scene, texture2d<float> titleText) {
+static float3 skyPicture(float2 p, constant Scene &scene, constant float *waves, texture2d<float> titleText) {
     float3 colour = clouds(p, 1, scene);
     colour += float3(0.02, 0.05, 0.13) * exp(-(p.y - horizon) * 14) * scene.brightness;
-    return colour + padLines(p, scene) + title(p, scene, titleText);
+    return colour + waveLines(p, scene, waves) + title(p, scene, titleText);
 }
 
-static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, texture2d<float> ink,
-                           texture2d<float> titleText, texture2d<float> artistText) {
+static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, constant float *waves,
+                           texture2d<float> ink, texture2d<float> titleText, texture2d<float> artistText) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
     // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
@@ -197,7 +213,7 @@ static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rip
 
     float3 colour = clouds(reflected, 0.7, scene) * 0.85 * (1 - 0.3 * nearness);
     colour += float3(0.04, 0.09, 0.22) * max(0.0, swell) * 0.8 * (1 - 0.4 * nearness) * scene.brightness;
-    colour += padLines(reflected, scene) * 0.5 * (1 - nearness) * behindArtist(p, scene);
+    colour += waveLines(reflected, scene, waves) * 0.5 * (1 - nearness) * behindArtist(p, scene);
     colour += title(reflected, scene, titleText) * 0.4 * (1 - nearness);
     colour += ripples(place, scene, rippleList);
 
@@ -224,12 +240,13 @@ static float grain(uint2 pixel, uint frame) {
 fragment float4 drawPicture(Corner in [[stage_in]],
                             constant Scene &scene [[buffer(0)]],
                             constant Ripple *rippleList [[buffer(1)]],
+                            constant float *waves [[buffer(2)]],
                             texture2d<float> ink [[texture(0)]],
                             texture2d<float> titleText [[texture(1)]],
                             texture2d<float> artistText [[texture(2)]]) {
     float2 p = in.place;
-    float3 colour = p.y > horizon ? skyPicture(p, scene, titleText)
-                                  : waterPicture(p, scene, rippleList, ink, titleText, artistText);
+    float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText)
+                                  : waterPicture(p, scene, rippleList, waves, ink, titleText, artistText);
 
     float2 fromMiddle = p - 0.5;
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;

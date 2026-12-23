@@ -1,6 +1,6 @@
+import Foundation
 import Testing
 import WaveCore
-import simd
 
 @Suite struct SceneDirectorTests {
     @Test func notesFillTheWidth() {
@@ -238,45 +238,40 @@ import simd
         let states = states(SceneDirector(score: Score(duration: 30), settings: SceneSettings()))
 
         #expect(states.allSatisfy { $0.drops.isEmpty && $0.lightning == 0 })
-        #expect(states.allSatisfy { $0.padLevel == 0 && $0.loudness == 0 && $0.padRatios == SIMD3(1, 1.5, 2) })
+        #expect(states.allSatisfy { $0.loudness == 0 && $0.waves.allSatisfy { $0 == 0 } })
         #expect(states[10 * 60].titleProgress == 0.5)
         #expect(states[11 * 60].titleProgress > states[10 * 60].titleProgress)
     }
 
-    @Test func padFollowsTheChord() {
-        // The same chord throughout, but with its notes changing places in order of strength.
-        let pads = (0..<200).map { PadFrame(level: 0.8, pitches: $0 < 100 ? [67, 60, 64] : [64, 67, 60]) }
-        let score = Score(duration: 20, pads: pads, loudness: Array(repeating: 0.6, count: 200))
+    @Test func loudnessIsEased() {
+        let score = Score(duration: 20, loudness: Array(repeating: 0.6, count: 200))
 
         let states = states(SceneDirector(score: score, settings: SceneSettings()))
-        let chord = SIMD3<Float>(1, 1.2599, 1.4983)
 
         for frame in [5 * 60, 10 * 60, 15 * 60] {
-            #expect(simd_distance(states[frame].padRatios, chord) < 0.001)
-            #expect(abs(states[frame].padLevel - 0.8) < 0.001)
             #expect(abs(states[frame].loudness - 0.6) < 0.001)
         }
-        // Past the song's end it is silent, though the score's curves hold their last values.
-        #expect(states.last!.padLevel < 0.001 && states.last!.loudness < 0.001)
-        #expect(simd_distance(states.last!.padRatios, chord) < 0.001)
-        expectSmooth(states.map(\.padLevel), step: 0.05)
+        // Past the song's end it is silent, though the score's curve holds its last value.
+        #expect(states.last!.loudness < 0.001)
         expectSmooth(states.map(\.loudness), step: 0.05)
-        expectSmooth(states.map(\.padRatios.y), step: 0.02)
-        expectSmooth(states.map(\.padRatios.z), step: 0.02)
     }
 
-    @Test(arguments: [
-        ([36, 43, 76], SIMD3<Float>(1, 1.4983, 2.5198)),
-        ([36, 67, 76], SIMD3<Float>(1, 2.5198, 2.9966)),
-        ([36, 67], SIMD3<Float>(1, 2, 2.9966)),
-        ([36, 60], SIMD3<Float>(1, 2, 4)),
-    ] as [([Double], SIMD3<Float>)])
-    func widePadChordsAreFoldedDown(pitches: [Double], ratios: SIMD3<Float>) {
-        let score = Score(duration: 10, pads: Array(repeating: PadFrame(level: 1, pitches: pitches), count: 100))
-
+    @Test func wavesFollowTheSong() {
+        let tone = (0..<5 * Waveform.rate).map {
+            Int16(8000 * sin(2 * .pi * 110 * Double($0) / Double(Waveform.rate)))
+        }
+        let score = Score(duration: 5, waveform: Waveform(samples: tone))
         let director = SceneDirector(score: score, settings: SceneSettings())
+        func window(_ frame: Int) -> [Float] { score.waveform.window(at: Double(frame) / 60) }
 
-        #expect(simd_distance(director.state(frame: 8 * 60).padRatios, ratios) < 0.001)
+        let waves = director.state(frame: 120).waves
+        #expect(waves.count == 960)
+        #expect(waves == window(120) + window(117) + window(114) + window(111))
+        // Before the song there is nothing to echo, and after it nothing to hear.
+        let first = director.state(frame: 0).waves
+        #expect(first.count == 960 && first[240...].allSatisfy { $0 == 0 })
+        let last = director.state(frame: director.frameCount - 1).waves
+        #expect(last.count == 960 && last.allSatisfy { $0 == 0 })
     }
 
     @Test func endsDark() {
@@ -294,8 +289,8 @@ import simd
             notes: (0..<300).map { note(Double($0) / 16, pitch: Double(40 + $0 % 40)) },
             kicks: (0..<60).map { HitEvent(time: Double($0) / 3, strength: 0.9) },
             hits: (0..<80).map { HitEvent(time: Double($0) / 4, strength: 0.5) },
-            pads: (0..<200).map { PadFrame(level: Float($0 % 10) / 10, pitches: [48, 52, Double(55 + $0 % 5)]) },
-            loudness: (0..<200).map { Float($0 % 7) / 7 })
+            loudness: (0..<200).map { Float($0 % 7) / 7 },
+            waveform: Waveform(samples: (0..<20 * Waveform.rate).map { Int16($0 * 37 % 4001 - 2000) }))
 
         let first = SceneDirector(score: score, settings: SceneSettings())
         let second = SceneDirector(score: score, settings: SceneSettings())

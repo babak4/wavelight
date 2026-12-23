@@ -29,8 +29,8 @@ private func showing<Event>(_ events: [Event], at time: Double, for seconds: Dou
     }
 }
 
-/// One frame: a grey flash for kicks, small dots along the top for other hits, a line for the pads that
-/// rises as they grow, and a circle for each note, low ones red on the left, high ones blue on the right.
+/// One frame: a grey flash for kicks, small dots along the top for other hits, a line for the sound near the
+/// bottom, and a circle for each note, low ones red on the left, high ones blue on the right.
 private func draw(_ score: Score, at time: Double, in context: CGContext) {
     let width = Double(context.width), height = Double(context.height)
 
@@ -40,12 +40,13 @@ private func draw(_ score: Score, at time: Double, in context: CGContext) {
     context.setFillColor(colour(grey, grey, grey))
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
-    // The score holds its last pad beyond the end of the song, where there is nothing to hear.
-    let level = time < score.duration ? Double(score.pad(at: time).level) : 0
-    if level > 0 {
-        context.setFillColor(colour(0.6, 0.45, 0.85))
-        context.fill(CGRect(x: 0, y: height * (0.04 + 0.2 * level), width: width, height: 6))
-    }
+    let sound = score.waveform.window(at: time)
+    context.setStrokeColor(colour(0.6, 0.45, 0.85))
+    context.setLineWidth(3)
+    context.addLines(between: sound.enumerated().map { index, value in
+        CGPoint(x: width * Double(index) / Double(sound.count - 1), y: height * (0.14 + 0.1 * Double(value)))
+    })
+    context.strokePath()
 
     for (hit, number, left) in showing(score.hits, at: time, for: hitFade, when: \.time) {
         let radius = 4 + 8 * Double(hit.strength)
@@ -92,11 +93,9 @@ private func preview(of songURL: URL, to out: URL) async throws {
     let score = try await SongAnalyser().analyse(song) { _ in }
 
     let clear = score.notes.count { $0.clarity >= leastClarity }
-    let padSeconds = Double(score.pads.count { $0.level > 0 }) / 10
     print("Notes: \(clear) shown, \(score.notes.count - clear) too unclear to show")
     print("Kicks: \(score.kicks.count)")
     print("Other hits: \(score.hits.count)")
-    print("Pads: sounding for \(String(format: "%.1f", padSeconds)) s")
 
     var made: CVPixelBufferPool?
     CVPixelBufferPoolCreate(nil, nil, [

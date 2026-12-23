@@ -30,17 +30,18 @@ public struct Drop: Equatable, Sendable {
 
 /// What the picture is to do on one frame.
 public struct FrameState: Equatable, Sendable {
+    /// The lines on the horizon, and so the windows in `waves`.
+    public static let waveCount = 4
+
     /// Those that start on this frame.
     public var drops: [Drop]
     /// Brightness of the lightning, 0...1.
     public var lightning: Float
     /// Where the lightning is: x from 0 at the left to 1, y from 0 at the bottom of the picture to 1.
     public var lightningPlace: SIMD2<Float>
-    /// Height of the pad's waves, 0...1.
-    public var padLevel: Float
-    /// Frequencies of the pad's pitches as multiples of the lowest, in ascending order, from 1 to 4: notes
-    /// further up than that are brought down by octaves.
-    public var padRatios: SIMD3<Float>
+    /// The sound for the lines on the horizon, -1...1: `waveCount` windows of `Waveform.windowCount` points end to
+    /// end, this frame's first and then those of ever earlier frames. Empty is calm.
+    public var waves: [Float]
     /// Loudness of the whole song, 0...1.
     public var loudness: Float
     /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
@@ -54,8 +55,7 @@ public struct FrameState: Equatable, Sendable {
         drops: [Drop] = [],
         lightning: Float = 0,
         lightningPlace: SIMD2<Float> = SIMD2(0.5, 0.8),
-        padLevel: Float = 0,
-        padRatios: SIMD3<Float> = SIMD3(1, 1.5, 2),
+        waves: [Float] = [],
         loudness: Float = 0,
         titleProgress: Float = -1,
         artistLevel: Float = 0,
@@ -64,8 +64,7 @@ public struct FrameState: Equatable, Sendable {
         self.drops = drops
         self.lightning = lightning
         self.lightningPlace = lightningPlace
-        self.padLevel = padLevel
-        self.padRatios = padRatios
+        self.waves = waves
         self.loudness = loudness
         self.titleProgress = titleProgress
         self.artistLevel = artistLevel
@@ -80,6 +79,8 @@ public struct SceneDirector: Sendable {
     public static let tail = 3.0
     /// The most drops of ink, and separately of other ripples, in any one second.
     private static let dropsPerSecond = 12
+    /// Frames from each line on the horizon back to the next, fainter one.
+    private static let echoSpacing = 3
     /// The ink colours, from the lowest pitch to the highest.
     private static let palette: [SIMD3<Float>] = [
         SIMD3(1, 0.36, 0.04), SIMD3(1, 0.10, 0.36), SIMD3(0.72, 0.16, 1), SIMD3(0.16, 0.5, 1), SIMD3(0.06, 0.95, 0.85),
@@ -90,17 +91,18 @@ public struct SceneDirector: Sendable {
     private var artistStrength: Float = 0
     private let title: TitleSchedule
     private var hasTitle = false
+    private let waveform: Waveform
     // Worked out in advance, as each depends on what came before it.
     private let drops: [[Drop]]
     private let lightning: [Float]
     private let lightningPlaces: [SIMD2<Float>]
-    private let padLevels, loudness: [Float]
-    private let padRatios: [SIMD3<Float>]
+    private let loudness: [Float]
 
     public init(score: Score, settings: SceneSettings) {
         duration = score.duration
         frameCount = Int(((score.duration + Self.tail) * Double(framesPerSecond)).rounded())
         title = TitleSchedule(duration: score.duration)
+        waveform = score.waveform
 
         let seed = Self.seed(of: score)
         var drops = [[Drop]](repeating: [], count: frameCount)
@@ -108,7 +110,7 @@ public struct SceneDirector: Sendable {
         Self.addHitDrops(score, seed: seed &+ 1, to: &drops)
         self.drops = drops
         (lightning, lightningPlaces) = Self.lightning(score, frameCount: frameCount, seed: seed &+ 2)
-        (padLevels, padRatios, loudness) = Self.curves(score, frameCount: frameCount)
+        loudness = Self.curves(score, frameCount: frameCount)
         updateText(settings: settings)
     }
 
@@ -127,14 +129,24 @@ public struct SceneDirector: Sendable {
             drops: index == frame ? drops[index] : [],
             lightning: lightning[index],
             lightningPlace: lightningPlaces[index],
-            padLevel: padLevels[index],
-            padRatios: padRatios[index],
+            // With no sound kept there is none to line up: the lines lie calm.
+            waves: waveform.samples.isEmpty ? [] : waves(at: index),
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
             // With no title to make way for, the artist name stays.
             artistLevel: artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1),
             fade: fade(at: time)
         )
+    }
+
+    /// The sound on a frame and on those the fainter lines echo, end to end. Before the song there is silence.
+    /// Worked out when asked for, as it is far bigger than all else about a frame.
+    private func waves(at frame: Int) -> [Float] {
+        (0..<FrameState.waveCount).flatMap { line -> [Float] in
+            let earlier = frame - line * Self.echoSpacing
+            guard earlier >= 0 else { return [Float](repeating: 0, count: Waveform.windowCount) }
+            return waveform.window(at: Double(earlier) / Double(framesPerSecond))
+        }
     }
 
     /// Full until the song ends, then down to dark over the tail.
@@ -261,48 +273,21 @@ private extension SceneDirector {
         return (brightness, places)
     }
 
-    /// The pad and loudness on every frame, eased so that nothing jumps.
-    static func curves(_ score: Score, frameCount: Int) -> ([Float], [SIMD3<Float>], [Float]) {
-        var levels: [Float] = [], ratios: [SIMD3<Float>] = [], loudness: [Float] = []
-        levels.reserveCapacity(frameCount)
-        ratios.reserveCapacity(frameCount)
+    /// Loudness on every frame, eased so that nothing jumps.
+    static func curves(_ score: Score, frameCount: Int) -> [Float] {
+        var loudness: [Float] = []
         loudness.reserveCapacity(frameCount)
 
         // The share of the remaining distance covered each frame.
-        let levelEase = 3 / Float(framesPerSecond), ratioEase = 2 / Float(framesPerSecond)
-        var level: Float = 0, volume: Float = 0
-        var ratio = SIMD3<Float>(1, 1.5, 2), target = ratio
+        let ease = 3 / Float(framesPerSecond)
+        var volume: Float = 0
         for frame in 0..<frameCount {
             let time = Double(frame) / Double(framesPerSecond)
-            // The score's curves hold their last values, but the song is silent once it has ended.
-            let isPlaying = time < score.duration
-            let pad = isPlaying ? score.pad(at: time) : PadFrame(level: 0, pitches: [])
-            // With no pitches, the last chord's shape is kept while its waves die down.
-            if !pad.pitches.isEmpty { target = Self.ratios(of: pad.pitches) }
-
-            level += (pad.level - level) * levelEase
-            ratio += (target - ratio) * ratioEase
-            volume += ((isPlaying ? score.loudness(at: time) : 0) - volume) * levelEase
-            levels.append(level)
-            ratios.append(ratio)
+            // The score's curve holds its last value, but the song is silent once it has ended.
+            volume += ((time < score.duration ? score.loudness(at: time) : 0) - volume) * ease
             loudness.append(volume)
         }
-        return (levels, ratios, loudness)
-    }
-
-    /// Frequencies relative to the lowest pitch, in ascending order so that they stay put when the pitches
-    /// change places in strength. Missing ones are 1.5 and 2. Those over 4 are folded down by octaves, as
-    /// notes far apart would make waves too fine to see.
-    static func ratios(of pitches: [Double]) -> SIMD3<Float> {
-        let sorted = pitches.sorted()
-        var ratios = [1, 1.5, 2]
-        for (index, pitch) in sorted.prefix(3).enumerated() {
-            var ratio = pow(2, (pitch - sorted[0]) / 12)
-            while ratio > 4 { ratio /= 2 }
-            ratios[index] = ratio
-        }
-        ratios.sort()
-        return SIMD3(Float(ratios[0]), Float(ratios[1]), Float(ratios[2]))
+        return loudness
     }
 }
 

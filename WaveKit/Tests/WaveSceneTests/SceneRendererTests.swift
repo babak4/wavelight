@@ -15,6 +15,21 @@ import WaveCore
         #expect(sky.z > 0.05, "The sky is \(sky)")
     }
 
+    /// The brightest line is the frame's own sound, and without any it lies level.
+    @Test func wavesShowOnTheHorizon() throws {
+        let stage = try Stage()
+        // The sine peaks and dips nearest the middle at these places across the picture.
+        let peak = 0.45, dip = 0.55
+        let calm = stage.show(FrameState(loudness: 1))
+        for x in [peak, dip] {
+            let height = calm.brightestHeight(at: x, between: 0.6..<0.8)
+            #expect(abs(height - 0.7) < 0.01, "\(height) at \(x)")
+        }
+        let waving = stage.show(FrameState(waves: sineWaves, loudness: 1))
+        #expect(waving.brightestHeight(at: peak, between: 0.6..<0.8) > 0.75)
+        #expect(waving.brightestHeight(at: dip, between: 0.6..<0.8) < 0.66)
+    }
+
     @Test(arguments: [SIMD2<Float>(0.5, 0.74), SIMD2(0.15, 0.88), SIMD2(0.85, 0.81)])
     func lightningStaysInTheSky(place: SIMD2<Float>) throws {
         let stage = try Stage()
@@ -167,7 +182,8 @@ import WaveCore
         let stage = try Stage()
         let quiet = stage.show(FrameState(loudness: 0)), loud = stage.show(FrameState(loudness: 1))
 
-        for rows in [0..<0.4, 0.4..<1] {
+        // The sky and water well away from the lines of sound, which brighten far more.
+        for rows in [0..<0.2, 0.6..<1] {
             let ratio = loud.average(rows: rows).sum() / quiet.average(rows: rows).sum()
             #expect(ratio > 1.05 && ratio <= 1.25, "Brighter by \(ratio) times")
         }
@@ -175,7 +191,7 @@ import WaveCore
 
     @Test func fadesToBlack() throws {
         let stage = try Stage()
-        let full = FrameState(lightning: 1, padLevel: 1, loudness: 1)
+        let full = FrameState(lightning: 1, waves: sineWaves, loudness: 1)
         var half = full, none = full
         half.fade = 0.5
         none.fade = 0
@@ -198,7 +214,7 @@ import WaveCore
     @Test func movesAsSmoothlyAfterAnHour() throws {
         let stage = try Stage()
         func movement(from start: Int) -> [Double] {
-            stage.renderer.prepare(linger: 1, at: start) { _ in FrameState(padLevel: 1, loudness: 1) }
+            stage.renderer.prepare(linger: 1, at: start) { _ in FrameState(waves: sineWaves, loudness: 1) }
             let pictures = (start...start + 6).map { frame in
                 stage.renderer.advance(to: frame)
                 return stage.picture(width: 960, height: 540)
@@ -226,7 +242,10 @@ import WaveCore
 
 // MARK: - Helpers
 
-/// Notes, bass drums, other hits and a pad, for 12 seconds.
+/// A sine of full height, five cycles across the picture, the same on all four lines.
+let sineWaves: [Float] = (0..<4).flatMap { _ in (0..<240).map { sin(2 * .pi * 5 * Float($0) / 239) } }
+
+/// Notes, bass drums, other hits and a steady tone, for 12 seconds.
 let busySong = Score(
     duration: 12,
     notes: stride(from: 0, to: 11.5, by: 0.17).enumerated().map { index, time in
@@ -234,8 +253,10 @@ let busySong = Score(
     },
     kicks: stride(from: 0, to: 12, by: 0.5).map { HitEvent(time: $0, strength: 0.9) },
     hits: stride(from: 0.25, to: 12, by: 0.5).map { HitEvent(time: $0, strength: 0.6) },
-    pads: Array(repeating: PadFrame(level: 0.9, pitches: [45, 53, 57]), count: 120),
-    loudness: Array(repeating: 0.9, count: 120)
+    loudness: Array(repeating: 0.9, count: 120),
+    waveform: Waveform(samples: (0..<12 * Waveform.rate).map {
+        Int16(12_000 * sin(2 * .pi * 220 * Double($0) / Double(Waveform.rate)))
+    })
 )
 
 /// A renderer, and what is needed to look at its pictures.
@@ -325,6 +346,16 @@ struct Picture: Equatable {
             count += 1
         }
         return sum / count / SIMD2(Double(width), Double(height))
+    }
+
+    /// How far up the picture, 0...1, the brightest pixel is at a place across it, looking between two heights.
+    func brightestHeight(at x: Double, between heights: Range<Double>) -> Double {
+        let column = Int(x * Double(width))
+        let rows = Int((1 - heights.upperBound) * Double(height))..<Int((1 - heights.lowerBound) * Double(height))
+        func light(_ row: Int) -> Int {
+            (0..<3).reduce(0) { $0 + Int(bytes[(row * width + column) * 4 + $1]) }
+        }
+        return 1 - (Double(rows.max { light($0) < light($1) }!) + 0.5) / Double(height)
     }
 
     /// The average difference between the bytes of two pictures of one size.
