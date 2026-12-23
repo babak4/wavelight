@@ -65,5 +65,4 @@ Structures shared with shaders are declared on both sides; change both.
 
 ## Models
 
-Use Sonnet by default for all work. Opus 5.6 is allowed for planning and for hard implementation work. Never use
-Fable, for anything. Pass the model explicitly to every subagent.
+Opus only for planning, Sonnet for all other work, never Fable. Pass the model explicitly to every subagent.
