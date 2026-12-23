@@ -11,6 +11,10 @@ public struct SceneSettings: Codable, Equatable, Sendable {
     public var linger: Double
     /// How many quieter notes are shown, 0...1.
     public var noteDetail: Double
+    /// The most lines of sound on the horizon at once: the current one and earlier ones, one of `waveCounts`.
+    public var waveCount: Int
+
+    public static let waveCounts = 1...10
 
     public init(
         title: String = "",
@@ -18,7 +22,8 @@ public struct SceneSettings: Codable, Equatable, Sendable {
         fontName: String = "Jost-Light",
         artistStrength: Double = 0.5,
         linger: Double = 1.0,
-        noteDetail: Double = 0.5
+        noteDetail: Double = 0.5,
+        waveCount: Int = 10
     ) {
         self.title = title
         self.artist = artist
@@ -26,5 +31,6 @@ public struct SceneSettings: Codable, Equatable, Sendable {
         self.artistStrength = artistStrength
         self.linger = linger
         self.noteDetail = noteDetail
+        self.waveCount = waveCount
     }
 }

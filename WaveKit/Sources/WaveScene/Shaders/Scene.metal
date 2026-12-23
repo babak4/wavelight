@@ -11,8 +11,7 @@ constexpr sampler mipped(coord::normalized, address::clamp_to_edge, filter::line
 /// How far up the picture the horizon is.
 constant float horizon = 0.6;
 
-/// The lines of sound on the horizon, and the points in each: `FrameState.waveCount` and `Waveform.windowCount`.
-constant int waveCount = 4;
+/// The points in each line of sound on the horizon: `Waveform.windowCount`.
 constant int wavePoints = 240;
 
 struct Scene {
@@ -28,11 +27,27 @@ struct Scene {
     float fade;
     uint frame;
     uint rippleCount;
+    /// The lines of sound on the horizon.
+    uint waveCount;
     /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
     float titleProgress;
     float artistLevel;
     /// In pixels.
     float pictureWidth;
+};
+
+/// How one line of sound on the horizon shows. Its points are in another buffer.
+struct WaveLine {
+    /// 0 for the current sound, up to 1 at the horizon.
+    float age;
+    /// 0...1, before any fading with age.
+    float strength;
+};
+
+/// The lines of sound on the horizon: how each shows, and the points of each in turn, -1...1.
+struct Waves {
+    constant WaveLine *lines;
+    constant float *points;
 };
 
 struct Ripple {
@@ -71,41 +86,65 @@ static float3 clouds(float2 p, float lit, constant Scene &scene) {
 
 // MARK: - Waves
 
-/// How strongly each line shows: this frame's sound, and then ever earlier ones.
-constant float waveStrengths[waveCount] = { 1, 0.5, 0.3, 0.18 };
-
 /// How high the waves may rise across the picture: nothing at its edges.
 static float waveReach(float x) {
     return pow(max(0.0, sin(M_PI_F * saturate(x))), 0.6);
 }
 
-/// Four glowing lines that follow the song's sound. `waves` holds the points of each in turn, -1...1.
-static float3 waveLines(float2 p, constant Scene &scene, constant float *waves) {
-    // The points are spread over the full width, with a Catmull-Rom curve through them: what each of the four
-    // around here counts for, and how fast that changes from one point to the next.
-    float x = saturate(p.x);
-    float along = x * (wavePoints - 1);
-    int point = min(int(along), wavePoints - 2);
-    float t = along - point, t2 = t * t, t3 = t2 * t;
-    float4 weights = float4(-t3 + 2 * t2 - t, 3 * t3 - 5 * t2 + 2, -3 * t3 + 4 * t2 + t, t3 - t2) / 2;
-    float4 slopes = float4(-3 * t2 + 4 * t - 1, 9 * t2 - 10 * t, -9 * t2 + 8 * t + 1, 3 * t2 - 2 * t) / 2;
-    int4 around = clamp(point + int4(-1, 0, 1, 2), 0, wavePoints - 1);
-
-    float reach = waveReach(x);
-    float reachSlope = 0.6 * M_PI_F * cos(M_PI_F * x) * reach / max(sin(M_PI_F * x), 0.001);
-
+/// Glowing lines that follow the song's sound: this frame's, and earlier ones that the wind is taking away into
+/// the horizon.
+static float3 waveLines(float2 p, constant Scene &scene, Waves waves) {
     float3 colour = 0;
-    for (int line = 0; line < waveCount; line++) {
-        constant float *window = waves + line * wavePoints;
+    for (uint line = 0; line < scene.waveCount; line++) {
+        float age = waves.lines[line].age;
+        // Each sinks towards the horizon as it goes, and grows less high.
+        float middle = horizon + 0.10 * pow(1 - age, 1.5);
+        float rise = 0.09 * (1 - 0.85 * age);
+        float shows = (age == 0 ? 1 : 0.6 * pow(1 - age, 1.5)) * waves.lines[line].strength;
+        // Beyond where its glow adds less than 1/2000 of full light there is nothing to see, and the fainter it
+        // is the sooner that comes. Skipping the rest saves much time, above all on noise.
+        float spread = log(max(200 * shows * (1 - age), 4.0)) / 46;
+        if (abs(p.y - middle) > rise + spread) { continue; }
+
+        // It narrows too, and drifts left with the clouds. `u` is the place along it, 0...1.
+        float width = 1 - 0.3 * age;
+        float u = (p.x - (0.5 - 0.18 * age)) / width + 0.5;
+        if (age > 0) {
+            // The ruffle cannot bring back what is this far off, and noise takes long to work out.
+            if (u < -0.02 || u > 1.02) { continue; }
+            u += 0.03 * age * (layeredNoise(float2(p.x * 6 + scene.time * 0.8, age * 3)) - 0.5);
+            if (u < 0 || u > 1) { continue; }
+        }
+        // The front wave's ends carry on, for the water's swell to reflect.
+        u = saturate(u);
+
+        // The points are spread along it, with a Catmull-Rom curve through them: what each of the four around
+        // here counts for, and how fast that changes from one point to the next.
+        float along = u * (wavePoints - 1);
+        int point = min(int(along), wavePoints - 2);
+        float t = along - point, t2 = t * t, t3 = t2 * t;
+        float4 weights = float4(-t3 + 2 * t2 - t, 3 * t3 - 5 * t2 + 2, -3 * t3 + 4 * t2 + t, t3 - t2) / 2;
+        float4 slopes = float4(-3 * t2 + 4 * t - 1, 9 * t2 - 10 * t, -9 * t2 + 8 * t + 1, 3 * t2 - 2 * t) / 2;
+        int4 around = clamp(point + int4(-1, 0, 1, 2), 0, wavePoints - 1);
+        constant float *window = waves.points + line * wavePoints;
         float4 near = float4(window[around.x], window[around.y], window[around.z], window[around.w]);
+
+        float reach = waveReach(u);
+        float reachSlope = 0.6 * M_PI_F * cos(M_PI_F * u) * reach / max(sin(M_PI_F * u), 0.001);
         float value = dot(weights, near);
-        float height = horizon + 0.10 + value * 0.09 * reach;
-        // Measured square to the line, so that it is as thick where it is steep as where it is flat.
-        float slope = 0.09 * (dot(slopes, near) * (wavePoints - 1) * reach + value * reachSlope) / aspect;
+        float height = middle + value * rise * reach;
+        // Measured square to the line, so that it is as thick where it is steep as where it is flat. A narrow
+        // wave is the steeper for it.
+        float slope = rise * (dot(slopes, near) * (wavePoints - 1) * reach + value * reachSlope) / (width * aspect);
         float away = abs(p.y - height) / sqrt(1 + slope * slope);
-        // The glow goes by the height alone: measured square to a steep part, it would reach in long streaks.
-        float light = exp(-away * away * 220000) * 0.85 + exp(-abs(p.y - height) * 46) * 0.10;
-        colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), line / 3.0) * light * waveStrengths[line];
+        // The line softens with age, and loses its glow. The glow goes by the height alone: measured square to
+        // a steep part, it would reach in long streaks.
+        float light = exp(-away * away * 220000 / (1 + 6 * age)) * 0.85
+            + exp(-abs(p.y - height) * 46) * 0.10 * (1 - age);
+
+        // An earlier wave's ends fade away, coming in gently so that it leaves the front one whole.
+        float ends = mix(1.0, smoothstep(0.0, 0.08, min(u, 1 - u)), smoothstep(0.0, 0.15, age));
+        colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), age) * light * shows * ends;
     }
     return colour * (0.35 + 0.65 * scene.loudness);
 }
@@ -193,13 +232,13 @@ static float4 inkLight(float2 place, texture2d<float> ink) {
 
 // MARK: - Picture
 
-static float3 skyPicture(float2 p, constant Scene &scene, constant float *waves, texture2d<float> titleText) {
+static float3 skyPicture(float2 p, constant Scene &scene, Waves waves, texture2d<float> titleText) {
     float3 colour = clouds(p, 1, scene);
     colour += float3(0.02, 0.05, 0.13) * exp(-(p.y - horizon) * 14) * scene.brightness;
     return colour + waveLines(p, scene, waves) + title(p, scene, titleText);
 }
 
-static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, constant float *waves,
+static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, Waves waves,
                            texture2d<float> ink, texture2d<float> titleText, texture2d<float> artistText) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
@@ -241,11 +280,13 @@ static float grain(uint2 pixel, uint frame) {
 fragment float4 drawPicture(Corner in [[stage_in]],
                             constant Scene &scene [[buffer(0)]],
                             constant Ripple *rippleList [[buffer(1)]],
-                            constant float *waves [[buffer(2)]],
+                            constant WaveLine *waveList [[buffer(2)]],
+                            constant float *wavePointList [[buffer(3)]],
                             texture2d<float> ink [[texture(0)]],
                             texture2d<float> titleText [[texture(1)]],
                             texture2d<float> artistText [[texture(2)]]) {
     float2 p = in.place;
+    Waves waves = { waveList, wavePointList };
     float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText)
                                   : waterPicture(p, scene, rippleList, waves, ink, titleText, artistText);
 

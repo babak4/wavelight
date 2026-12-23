@@ -25,11 +25,38 @@ import WaveCore
             let height = calm.brightestHeight(at: x, between: 0.6..<0.8)
             #expect(abs(height - 0.7) < 0.01, "\(height) at \(x)")
         }
-        // The lines from before are upside down, each less high than the last, so that none lies on another.
-        let echoes = [-1, -2.0 / 3, -1.0 / 3].flatMap { height in sineWindow.map { $0 * Float(height) } }
-        let waving = stage.show(FrameState(waves: sineWindow + echoes, loudness: 1))
+        // The earlier waves are upside down, each less high than the last, so that none lies on another.
+        let earlier = [(-1, 0.25), (-2.0 / 3, 0.5), (-1.0 / 3, 0.75)].map { height, age in
+            Wave(points: sineWindow.map { $0 * Float(height) }, age: Float(age))
+        }
+        let waving = stage.show(FrameState(loudness: 1), waves: [Wave(points: sineWindow)] + earlier)
         #expect(waving.brightestHeight(at: peak, between: 0.6..<0.8) > 0.75)
         #expect(waving.brightestHeight(at: dip, between: 0.6..<0.8) < 0.66)
+    }
+
+    @Test func wavesSinkIntoTheHorizon() throws {
+        let stage = try Stage()
+        let flat = [Float](repeating: 0, count: Waveform.windowCount)
+        let bare = stage.show(FrameState(loudness: 1), waves: [Wave(points: flat)])
+        let seen = [0.3, 0.6, 0.9].map { age in
+            stage.show(FrameState(loudness: 1), waves: [Wave(points: flat), Wave(points: flat, age: Float(age))])
+                .greatestDifference(from: bare)
+        }
+
+        let fromHorizon = seen.map { abs($0.height - 0.6) }
+        #expect(fromHorizon[1] < fromHorizon[0] && fromHorizon[2] < fromHorizon[1], "\(seen)")
+        #expect(seen[2].amount < seen[0].amount / 3, "\(seen)")
+    }
+
+    @Test func wavesNarrow() throws {
+        let stage = try Stage()
+        let front = Wave(points: [Float](repeating: 0, count: Waveform.windowCount))
+        let bare = stage.show(FrameState(loudness: 1), waves: [front])
+        let old = stage.show(FrameState(loudness: 1), waves: [front, Wave(points: sineWindow, age: 0.6)])
+
+        #expect(!old.differs(from: bare, across: 0.92..<1))
+        // It does show short of there.
+        #expect(old.differs(from: bare, across: 0.6..<0.8))
     }
 
     @Test(arguments: [SIMD2<Float>(0.5, 0.74), SIMD2(0.15, 0.88), SIMD2(0.85, 0.81)])
@@ -119,8 +146,23 @@ import WaveCore
         #expect(moved.picture() == scrubbed.picture())
 
         // The text can still change.
-        moved.renderer.updateText(settings: SceneSettings())
+        moved.renderer.updateLook(settings: SceneSettings())
         #expect(moved.picture() != scrubbed.picture())
+    }
+
+    /// As the text can, while the song plays.
+    @Test func waveCountChangesWithoutRestarting() throws {
+        let playing = try Stage(), fresh = try Stage()
+        let one = SceneSettings(waveCount: 1)
+        playing.play(busySong, to: 363)
+        fresh.renderer.prepare(SceneDirector(score: busySong, settings: one), settings: one, at: 0)
+        fresh.renderer.advance(to: 363)
+        let many = playing.picture()
+
+        playing.renderer.updateLook(settings: one)
+
+        #expect(playing.picture() != many)
+        #expect(playing.picture() == fresh.picture())
     }
 
     @Test func reportsStepsThatFail() throws {
@@ -193,13 +235,14 @@ import WaveCore
 
     @Test func fadesToBlack() throws {
         let stage = try Stage()
-        let full = FrameState(lightning: 1, waves: sineWaves, loudness: 1)
+        let full = FrameState(lightning: 1, loudness: 1)
         var half = full, none = full
         half.fade = 0.5
         none.fade = 0
 
-        #expect(abs(stage.show(half).brightness / stage.show(full).brightness - 0.5) < 0.03)
-        #expect(stage.show(none).brightness == 0)
+        let shown = stage.show(full, waves: sineWaves).brightness
+        #expect(abs(stage.show(half, waves: sineWaves).brightness / shown - 0.5) < 0.03)
+        #expect(stage.show(none, waves: sineWaves).brightness == 0)
     }
 
     @Test func grainChangesEveryFrameButRepeats() throws {
@@ -216,7 +259,8 @@ import WaveCore
     @Test func movesAsSmoothlyAfterAnHour() throws {
         let stage = try Stage()
         func movement(from start: Int) -> [Double] {
-            stage.renderer.prepare(linger: 1, at: start) { _ in FrameState(waves: sineWaves, loudness: 1) }
+            stage.renderer.prepare(linger: 1, at: start, states: { _ in FrameState(loudness: 1) },
+                                   waves: { _ in sineWaves })
             let pictures = (start...start + 6).map { frame in
                 stage.renderer.advance(to: frame)
                 return stage.picture(width: 960, height: 540)
@@ -233,7 +277,9 @@ import WaveCore
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WAVELIGHT_SPEED_TESTS"] == "1"))
     func drawingIsFastEnough() throws {
         let stage = try Stage()
-        stage.play(busySong, to: 600)
+        // Not a frame on which a wave is let go, so that all 10 are drawn.
+        stage.play(busySong, to: 603)
+        #expect(SceneDirector(score: busySong, settings: SceneSettings()).waves(frame: 603).count == 10)
         for (width, height, limit) in [(1920, 1080, 0.006), (3840, 2160, 0.020)] {
             let time = stage.drawingTime(width: width, height: height)
             print("Drawing at \(width)x\(height) takes \(time * 1000) ms of GPU time")
@@ -246,8 +292,8 @@ import WaveCore
 
 /// A window of a sine of full height, five cycles across the picture.
 let sineWindow: [Float] = (0..<240).map { sin(2 * .pi * 5 * Float($0) / 239) }
-/// The same on all four lines.
-let sineWaves: [Float] = (0..<4).flatMap { _ in sineWindow }
+/// The same on ten lines, from the front one to near the horizon.
+let sineWaves = (0..<10).map { Wave(points: sineWindow, age: Float($0) / 10) }
 
 /// Notes, bass drums, other hits and a steady tone, for 12 seconds.
 let busySong = Score(
@@ -280,9 +326,9 @@ final class Stage {
         renderer.advance(to: frame)
     }
 
-    /// The picture of one state, with no ink.
-    func show(_ state: FrameState, frame: Int = 600) -> Picture {
-        renderer.prepare(linger: 1, at: frame) { _ in state }
+    /// The picture of one state and its waves, with no ink.
+    func show(_ state: FrameState, waves: [Wave] = [], frame: Int = 600) -> Picture {
+        renderer.prepare(linger: 1, at: frame, states: { _ in state }, waves: { _ in waves })
         return picture()
     }
 
@@ -340,6 +386,25 @@ struct Picture: Equatable {
             (0..<3).reduce(0) { $0 + Int(self.bytes[pixel * 4 + $1]) - Int(other.bytes[pixel * 4 + $1]) }
         }
         return Float(rises.max()!) / (3 * 255)
+    }
+
+    /// Where it differs most from another picture of its size: by how much, and how far up the picture, 0...1.
+    func greatestDifference(from other: Picture) -> (amount: Float, height: Double) {
+        var most = 0, at = 0
+        for pixel in 0..<width * height {
+            let change = (0..<3).reduce(0) { $0 + abs(Int(bytes[pixel * 4 + $1]) - Int(other.bytes[pixel * 4 + $1])) }
+            if change > most { (most, at) = (change, pixel) }
+        }
+        return (Float(most) / (3 * 255), 1 - (Double(at / width) + 0.5) / Double(height))
+    }
+
+    /// Whether anything differs from another picture of its size between two places across it, 0...1.
+    func differs(from other: Picture, across places: Range<Double>) -> Bool {
+        let columns = Int(places.lowerBound * Double(width))..<Int(places.upperBound * Double(width))
+        return (0..<height).contains { row in
+            let start = (row * width + columns.lowerBound) * 4, end = (row * width + columns.upperBound) * 4
+            return bytes[start..<end] != other.bytes[start..<end]
+        }
     }
 
     /// The middle of what is strongly red, from 0 to 1 across and down.

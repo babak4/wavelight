@@ -28,20 +28,30 @@ public struct Drop: Equatable, Sendable {
     }
 }
 
-/// What the picture is to do on one frame.
-public struct FrameState: Equatable, Sendable {
-    /// The lines on the horizon, and so the windows in `waves`.
-    public static let waveCount = 4
+/// A line of sound on the horizon.
+public struct Wave: Equatable, Sendable {
+    /// `Waveform.windowCount` points of sound, -1...1.
+    public var points: [Float]
+    /// 0 for the current sound, up to 1 at the horizon.
+    public var age: Float
+    /// How strongly it shows, 0...1, before any fading with age.
+    public var strength: Float
 
+    public init(points: [Float], age: Float = 0, strength: Float = 1) {
+        self.points = points
+        self.age = age
+        self.strength = strength
+    }
+}
+
+/// What the picture is to do on one frame, but for the lines on the horizon.
+public struct FrameState: Equatable, Sendable {
     /// Those that start on this frame.
     public var drops: [Drop]
     /// Brightness of the lightning, 0...1.
     public var lightning: Float
     /// Where the lightning is: x from 0 at the left to 1, y from 0 at the bottom of the picture to 1.
     public var lightningPlace: SIMD2<Float>
-    /// The sound for the lines on the horizon, -1...1: `waveCount` windows of `Waveform.windowCount` points end to
-    /// end, this frame's first and then those of ever earlier frames. Empty is calm.
-    public var waves: [Float]
     /// Loudness of the whole song, 0...1.
     public var loudness: Float
     /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
@@ -55,7 +65,6 @@ public struct FrameState: Equatable, Sendable {
         drops: [Drop] = [],
         lightning: Float = 0,
         lightningPlace: SIMD2<Float> = SIMD2(0.5, 0.8),
-        waves: [Float] = [],
         loudness: Float = 0,
         titleProgress: Float = -1,
         artistLevel: Float = 0,
@@ -64,7 +73,6 @@ public struct FrameState: Equatable, Sendable {
         self.drops = drops
         self.lightning = lightning
         self.lightningPlace = lightningPlace
-        self.waves = waves
         self.loudness = loudness
         self.titleProgress = titleProgress
         self.artistLevel = artistLevel
@@ -79,8 +87,8 @@ public struct SceneDirector: Sendable {
     public static let tail = 3.0
     /// The most drops of ink, and separately of other ripples, in any one second.
     private static let dropsPerSecond = 12
-    /// Frames from each line on the horizon back to the next, fainter one.
-    private static let echoSpacing = 3
+    /// Frames from an earlier wave being let go until it is gone into the horizon.
+    private static let waveLife = 54
     /// The ink colours, from the lowest pitch to the highest.
     private static let palette: [SIMD3<Float>] = [
         SIMD3(1, 0.36, 0.04), SIMD3(1, 0.10, 0.36), SIMD3(0.72, 0.16, 1), SIMD3(0.16, 0.5, 1), SIMD3(0.06, 0.95, 0.85),
@@ -89,6 +97,7 @@ public struct SceneDirector: Sendable {
     public let frameCount: Int
     private let duration: Double
     private var artistStrength: Float = 0
+    private var waveCount = 1
     private let title: TitleSchedule
     private var hasTitle = false
     private let waveform: Waveform
@@ -111,12 +120,14 @@ public struct SceneDirector: Sendable {
         self.drops = drops
         (lightning, lightningPlaces) = Self.lightning(score, frameCount: frameCount, seed: seed &+ 2)
         loudness = Self.curves(score, frameCount: frameCount)
-        updateText(settings: settings)
+        updateLook(settings: settings)
     }
 
-    /// Takes up the artist strength, and whether there is a title, without working out the rest of the picture
-    /// again.
-    public mutating func updateText(settings: SceneSettings) {
+    /// Takes up the artist strength, whether there is a title, and the number of waves, without working out the
+    /// rest of the picture again.
+    public mutating func updateLook(settings: SceneSettings) {
+        waveCount = min(max(settings.waveCount, SceneSettings.waveCounts.lowerBound),
+                        SceneSettings.waveCounts.upperBound)
         artistStrength = Float(settings.artistStrength)
         hasTitle = !settings.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -129,8 +140,6 @@ public struct SceneDirector: Sendable {
             drops: index == frame ? drops[index] : [],
             lightning: lightning[index],
             lightningPlace: lightningPlaces[index],
-            // With no sound kept there is none to line up: the lines lie calm.
-            waves: waveform.samples.isEmpty ? [] : waves(at: index),
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
             // With no title to make way for, the artist name stays.
@@ -139,14 +148,36 @@ public struct SceneDirector: Sendable {
         )
     }
 
-    /// The sound on a frame and on those the fainter lines echo, end to end. Before the song there is silence.
-    /// Worked out when asked for, as it is far bigger than all else about a frame.
-    private func waves(at frame: Int) -> [Float] {
-        (0..<FrameState.waveCount).flatMap { line -> [Float] in
-            let earlier = frame - line * Self.echoSpacing
-            guard earlier >= 0 else { return [Float](repeating: 0, count: Waveform.windowCount) }
-            return waveform.window(at: Double(earlier) / Double(framesPerSecond))
+    /// The lines on the horizon for a frame: the current sound, and then ever earlier waves, each still showing
+    /// the sound as it was when it was let go. With no sound kept there are none.
+    ///
+    /// Apart from `state`, as they are far bigger than all else about a frame, and only a picture needs them.
+    public func waves(frame: Int) -> [Wave] {
+        guard !waveform.samples.isEmpty else { return [] }
+        let now = min(max(frame, 0), frameCount - 1)
+        func sound(at frame: Int) -> [Float] { waveform.window(at: Double(frame) / Double(framesPerSecond)) }
+        var waves = [Wave(points: sound(at: now))]
+
+        // Earlier ones are let go at frames `number * waveLife / earlier`, so that no more than `earlier` of them
+        // are on their way at once.
+        let earlier = waveCount - 1
+        guard earlier > 0, now > 0 else { return waves }
+        // The last let go before this frame, and back from there.
+        var number = (now * earlier - 1) / Self.waveLife
+        while number >= 0 {
+            let released = number * Self.waveLife / earlier
+            guard now - released < Self.waveLife else { break }
+            let points = sound(at: released)
+            // One let go in silence does not show, and one let go in near silence only faintly.
+            let peak = points.reduce(0) { max($0, abs($1)) }
+            let strength = Float(smoothstep(0, 0.15, Double(peak)))
+            if strength > 0 {
+                let age = Float(now - released) / Float(Self.waveLife)
+                waves.append(Wave(points: points, age: age, strength: strength))
+            }
+            number -= 1
         }
+        return waves
     }
 
     /// Full until the song ends, then down to dark over the tail.

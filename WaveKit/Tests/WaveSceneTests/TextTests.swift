@@ -42,13 +42,13 @@ import WaveCore
 
         // The scene still draws, just as it does with no name to make way for.
         let stage = try Stage()
-        let state = FrameState(waves: sineWaves, loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
+        let state = FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
         var bare = state
         bare.titleProgress = -1
         bare.artistLevel = 0
-        let blank = stage.show(state, text: SceneSettings(title: text, artist: text))
+        let blank = stage.show(state, waves: sineWaves, text: SceneSettings(title: text, artist: text))
 
-        #expect(blank == stage.show(bare))
+        #expect(blank == stage.show(bare, waves: sineWaves))
         #expect(blank.brightness > 0.05)
     }
 
@@ -114,18 +114,18 @@ import WaveCore
 
         stage.renderer.makeTextBuffer = { _ in nil }
         // Blank text needs no drawing, so nothing fails.
-        stage.renderer.updateText(settings: SceneSettings())
+        stage.renderer.updateLook(settings: SceneSettings())
         #expect(stage.renderer.failure == nil)
-        stage.renderer.updateText(settings: other)
+        stage.renderer.updateLook(settings: other)
         #expect(stage.renderer.failure != nil)
         // They are left out, and the names before them do not stay.
         #expect(stage.picture() == bare)
 
         // The same names are tried again, not taken as drawn. The failure is kept until `prepare`.
         stage.renderer.makeTextBuffer = { $0.makeCommandBuffer() }
-        stage.renderer.updateText(settings: other)
+        stage.renderer.updateLook(settings: other)
         #expect(stage.picture() != bare)
-        stage.renderer.updateText(settings: settings)
+        stage.renderer.updateLook(settings: settings)
         #expect(stage.picture() == named)
         #expect(stage.renderer.failure != nil)
         _ = stage.show(state)
@@ -185,13 +185,13 @@ import WaveCore
     @Test(arguments: [(0, 0.215), (1, 0.245)] as [(Float, Double)])
     func titleRisesWithLoudnessAndNotWithTheWaves(loudness: Float, aboveHorizon: Double) throws {
         let stage = try Stage()
-        func height(waves: [Float], progress: Float) throws -> Double {
-            let state = FrameState(waves: waves, loudness: loudness, titleProgress: progress)
+        func height(waves: [Wave], progress: Float) throws -> Double {
+            let state = FrameState(loudness: loudness, titleProgress: progress)
             var bare = state
             bare.titleProgress = -1
             // Only the title differs.
-            let area = stage.show(state, text: SceneSettings(title: "I"))
-                .area(changedFrom: stage.show(bare), rows: 0..<0.4)
+            let area = stage.show(state, waves: waves, text: SceneSettings(title: "I"))
+                .area(changedFrom: stage.show(bare, waves: waves), rows: 0..<0.4)
             return 1 - (try #require(area)).centre.y - 0.6
         }
         let heights = try [[], sineWaves].flatMap { waves in
@@ -233,12 +233,12 @@ import WaveCore
 
     @Test func wavesReflectionDimsBehindTheArtist() throws {
         let stage = try Stage()
-        let state = FrameState(waves: sineWaves, loudness: 1)
+        let state = FrameState(loudness: 1)
         var named = state
         named.artistLevel = 0.5
-        let bare = stage.show(state)
+        let bare = stage.show(state, waves: sineWaves)
         // A full stop leaves nearly all the water around the centre clear of letters.
-        let dimmed = stage.show(named, text: SceneSettings(artist: "."))
+        let dimmed = stage.show(named, waves: sineWaves, text: SceneSettings(artist: "."))
 
         let beside = Area(x: 0.55..<0.65, y: 0.42..<0.52)
         #expect(dimmed.average(of: beside).sum() < 0.9 * bare.average(of: beside).sum())
@@ -248,7 +248,7 @@ import WaveCore
 
     @Test func textIsTheSameShapeAtAnySize() throws {
         let stage = try Stage()
-        stage.renderer.updateText(settings: SceneSettings(title: "Slow Meridian", artist: "Artist Name"))
+        stage.renderer.updateLook(settings: SceneSettings(title: "Slow Meridian", artist: "Artist Name"))
         _ = stage.show(FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 1))
         let hd = stage.picture()
         let ultraHD = stage.picture(width: 3840, height: 2160)
@@ -270,7 +270,7 @@ import WaveCore
         fresh.play(song, settings: after, to: 360)
         let old = playing.picture()
 
-        playing.renderer.updateText(settings: after)
+        playing.renderer.updateLook(settings: after)
 
         #expect(playing.picture() != old)
         #expect(playing.picture() == fresh.picture())
@@ -366,9 +366,9 @@ private extension CTFont {
 
 private extension Stage {
     /// The picture of one state with the given names, and no ink.
-    func show(_ state: FrameState, text settings: SceneSettings) -> Picture {
-        renderer.updateText(settings: settings)
-        return show(state)
+    func show(_ state: FrameState, waves: [Wave] = [], text settings: SceneSettings) -> Picture {
+        renderer.updateLook(settings: settings)
+        return show(state, waves: waves)
     }
 
     func play(_ score: Score, settings: SceneSettings, to frame: Int) {

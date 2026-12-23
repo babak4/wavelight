@@ -104,7 +104,7 @@ final class PictureNSView: NSView {
             (prepared, lettering, isStale) = (model.directorNumber, model.settings, true)
         } else {
             if lettering != model.settings {
-                renderer.updateText(settings: model.settings)
+                renderer.updateLook(settings: model.settings)
                 (lettering, isStale) = (model.settings, true)
             }
             renderer.move(to: frame)

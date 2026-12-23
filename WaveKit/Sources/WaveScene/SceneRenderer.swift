@@ -23,7 +23,7 @@ public final class SceneRenderer {
 
     /// The first thing to go wrong on the GPU, or in giving it work, since the ink last started afresh, by
     /// `prepare` or `move`. The pictures from then on cannot be trusted. That includes drawing the title and
-    /// artist name: one that fails is left out, and tried again at the next `updateText` or fresh start.
+    /// artist name: one that fails is left out, and tried again at the next `updateLook` or fresh start.
     ///
     /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
     /// completed, this covers that picture and every step before it.
@@ -39,11 +39,12 @@ public final class SceneRenderer {
     private let simulation: FluidSimulation
     private let pipeline: MTLRenderPipelineState
     private var states: (Int) -> FrameState = { _ in FrameState() }
-    /// Where `states` come from, kept so that the text can change.
+    private var waves: (Int) -> [Wave] = { _ in [] }
+    /// Where `states` and `waves` come from, kept so that the look can change.
     private var director: SceneDirector?
     private var title = TextLine(), artist = TextLine()
-    /// Those that `title` and `artist` were last set from.
-    private var textSettings: SceneSettings?
+    /// Those last taken up, which `title` and `artist` were set from.
+    private var lookSettings: SceneSettings?
     /// Stands in for a line with nothing to show.
     private let noText: MTLTexture
     private var linger = 1.0
@@ -82,9 +83,9 @@ public final class SceneRenderer {
     /// Gets ready to draw a frame of a song, whatever came before. The ink starts from clear water a little
     /// earlier in the song, long enough ago for any older ink to have faded.
     public func prepare(_ director: SceneDirector, settings: SceneSettings, at frame: Int) {
-        prepare(linger: settings.linger, at: frame, states: director.state)
+        prepare(linger: settings.linger, at: frame, states: director.state, waves: director.waves)
         self.director = director
-        updateText(settings: settings)
+        updateLook(settings: settings)
     }
 
     /// Goes to any frame of the song last prepared, for showing it live. Call it for every picture shown, with the
@@ -96,16 +97,16 @@ public final class SceneRenderer {
         if frame < self.frame || frame - self.frame > leadIn {
             restart(at: frame)
             // A name that could not be drawn is tried again, and reported again if it still cannot be.
-            if let textSettings { updateText(settings: textSettings) }
+            if let lookSettings { updateLook(settings: lookSettings) }
         } else {
             advance(to: frame)
         }
     }
 
-    /// Takes up the title, artist name, font and artist strength from the next picture drawn, leaving the ink as
-    /// it is. Other settings need `prepare`.
-    public func updateText(settings: SceneSettings) {
-        textSettings = settings
+    /// Takes up the title, artist name, font, artist strength and number of waves from the next picture drawn,
+    /// leaving the ink as it is. Other settings need `prepare`.
+    public func updateLook(settings: SceneSettings) {
+        lookSettings = settings
         let device = commandQueue.device
         let buffer = { self.makeTextBuffer(self.commandQueue) }
         // Each on its own, so that one that fails does not stop the other.
@@ -119,14 +120,16 @@ public final class SceneRenderer {
         } catch {
             failures.note(error)
         }
-        director?.updateText(settings: settings)
-        if let director { states = director.state }
+        director?.updateLook(settings: settings)
+        if let director { (states, waves) = (director.state, director.waves) }
     }
 
-    func prepare(linger: Double, at frame: Int, states: @escaping (Int) -> FrameState) {
+    func prepare(linger: Double, at frame: Int, states: @escaping (Int) -> FrameState,
+                 waves: @escaping (Int) -> [Wave] = { _ in [] }) {
         director = nil
-        textSettings = nil
+        lookSettings = nil
         self.states = states
+        self.waves = waves
         self.linger = linger
         restart(at: frame)
     }
@@ -181,6 +184,18 @@ public final class SceneRenderer {
     public func draw(into texture: MTLTexture, commandBuffer: MTLCommandBuffer) {
         precondition(commandBuffer.commandQueue === commandQueue, "The command buffer is from another queue")
 
+        var lines = waves(frame)
+        // With no sound there is still one line, lying calm.
+        if lines.isEmpty { lines = [Wave(points: [Float](repeating: 0, count: Waveform.windowCount))] }
+        // The shader reads this many of each, whatever it is given.
+        precondition(lines.allSatisfy { $0.points.count == Waveform.windowCount },
+                     "A line of sound does not have \(Waveform.windowCount) points")
+        let points = lines.flatMap(\.points)
+        // Too long to be handed over as bytes. The command buffer keeps it until the GPU is done.
+        guard let pointBuffer = commandQueue.device.makeBuffer(
+            bytes: points, length: points.count * MemoryLayout<Float>.stride
+        ) else { return failures.note(SceneError.noBuffer) }
+
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .dontCare
@@ -193,15 +208,12 @@ public final class SceneRenderer {
 
         let state = states(frame)
         var ripples = simulation.recentDrops.compactMap(Ripple.init)
-        let waveLength = FrameState.waveCount * Waveform.windowCount
-        let waves = state.waves.isEmpty ? [Float](repeating: 0, count: waveLength) : state.waves
-        // The shader reads this many, whatever it is given.
-        precondition(waves.count == waveLength, "There are \(waves.count) points of sound, not \(waveLength)")
+        let looks = lines.map { WaveLine(age: $0.age, strength: $0.strength) }
         var scene = Scene(
             lightningPlace: state.lightningPlace,
             time: Float(Double(frame) / Double(framesPerSecond)), lightning: state.lightning,
             loudness: state.loudness, brightness: Self.brightness(loudness: state.loudness), fade: state.fade,
-            frame: UInt32(frame), rippleCount: UInt32(ripples.count),
+            frame: UInt32(frame), rippleCount: UInt32(ripples.count), waveCount: UInt32(lines.count),
             // With no name, there is nothing to make way for it.
             titleProgress: title.texture == nil ? -1 : state.titleProgress,
             artistLevel: artist.texture == nil ? 0 : state.artistLevel,
@@ -213,7 +225,8 @@ public final class SceneRenderer {
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&scene, length: MemoryLayout<Scene>.stride, index: 0)
         encoder.setFragmentBytes(ripples, length: ripples.count * MemoryLayout<Ripple>.stride, index: 1)
-        encoder.setFragmentBytes(waves, length: waves.count * MemoryLayout<Float>.stride, index: 2)
+        encoder.setFragmentBytes(looks, length: looks.count * MemoryLayout<WaveLine>.stride, index: 2)
+        encoder.setFragmentBuffer(pointBuffer, offset: 0, index: 3)
         encoder.setFragmentTexture(simulation.ink, index: 0)
         encoder.setFragmentTexture(title.texture ?? noText, index: 1)
         encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
@@ -244,8 +257,12 @@ final class FailureLog: Sendable {
 private struct Scene {
     var lightningPlace: SIMD2<Float>
     var time, lightning, loudness, brightness, fade: Float
-    var frame, rippleCount: UInt32
+    var frame, rippleCount, waveCount: UInt32
     var titleProgress, artistLevel, pictureWidth: Float
+}
+
+private struct WaveLine {
+    var age, strength: Float
 }
 
 private struct Ripple {

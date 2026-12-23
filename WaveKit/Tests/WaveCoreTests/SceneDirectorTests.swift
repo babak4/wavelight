@@ -238,7 +238,7 @@ import WaveCore
         let states = states(SceneDirector(score: Score(duration: 30), settings: SceneSettings()))
 
         #expect(states.allSatisfy { $0.drops.isEmpty && $0.lightning == 0 })
-        #expect(states.allSatisfy { $0.loudness == 0 && $0.waves.allSatisfy { $0 == 0 } })
+        #expect(states.allSatisfy { $0.loudness == 0 })
         #expect(states[10 * 60].titleProgress == 0.5)
         #expect(states[11 * 60].titleProgress > states[10 * 60].titleProgress)
     }
@@ -256,22 +256,84 @@ import WaveCore
         expectSmooth(states.map(\.loudness), step: 0.05)
     }
 
-    @Test func wavesFollowTheSong() {
-        let tone = (0..<5 * Waveform.rate).map {
-            Int16(8000 * sin(2 * .pi * 110 * Double($0) / Double(Waveform.rate)))
-        }
-        let score = Score(duration: 5, waveform: Waveform(samples: tone))
+    @Test func theFrontWaveIsTheSound() {
+        let score = toneScore()
         let director = SceneDirector(score: score, settings: SceneSettings())
-        func window(_ frame: Int) -> [Float] { score.waveform.window(at: Double(frame) / 60) }
 
-        let waves = director.state(frame: 120).waves
-        #expect(waves.count == 960)
-        #expect(waves == window(120) + window(117) + window(114) + window(111))
-        // Before the song there is nothing to echo, and after it nothing to hear.
-        let first = director.state(frame: 0).waves
-        #expect(first.count == 960 && first[240...].allSatisfy { $0 == 0 })
-        let last = director.state(frame: director.frameCount - 1).waves
-        #expect(last.count == 960 && last.allSatisfy { $0 == 0 })
+        let front = director.waves(frame: 120)[0]
+        #expect(front.points == score.waveform.window(at: 2))
+        #expect(front.age == 0 && front.strength == 1)
+    }
+
+    @Test func earlierWavesKeepTheirShape() {
+        // Rising in pitch, so that no two moments sound alike.
+        let chirp = (0..<5 * Waveform.rate).map { index -> Int16 in
+            let time = Double(index) / Double(Waveform.rate)
+            return Int16(8000 * sin(2 * .pi * (110 + 40 * time) * time))
+        }
+        let director = SceneDirector(score: Score(duration: 5, waveform: Waveform(samples: chirp)),
+                                     settings: SceneSettings())
+
+        let now = director.waves(frame: 200).dropFirst(), next = director.waves(frame: 201).dropFirst()
+        #expect(now.count >= 8)
+        for wave in now where wave.age + 1 / 54 < 0.999 {
+            #expect(next.contains { $0.points == wave.points && abs($0.age - wave.age - 1 / 54) < 1e-5 },
+                    "The wave of age \(wave.age) is gone or changed")
+        }
+    }
+
+    /// An earlier wave is let go every `54 / (count - 1)` frames, rounded down.
+    @Test(arguments: SceneSettings.waveCounts)
+    func asManyWavesAsAsked(count: Int) {
+        let director = SceneDirector(score: toneScore(), settings: SceneSettings(waveCount: count))
+        let releases = Set((0..<200).flatMap { number in count > 1 ? [number * 54 / (count - 1)] : [] })
+
+        for frame in 100...200 {
+            let waves = director.waves(frame: frame)
+            #expect(waves.count == (releases.contains(frame) ? count - 1 : count), "at frame \(frame)")
+            #expect(zip(waves, waves.dropFirst()).allSatisfy { $0.age < $1.age })
+            #expect(waves.allSatisfy { $0.age < 1 })
+        }
+    }
+
+    @Test func startsWithOneWave() {
+        let director = SceneDirector(score: toneScore(), settings: SceneSettings())
+
+        #expect(director.waves(frame: 0).count == 1)
+    }
+
+    @Test func silenceIsOneLine() {
+        let samples = toneScore(seconds: 2).waveform.samples + [Int16](repeating: 0, count: 2 * Waveform.rate)
+        let director = SceneDirector(score: Score(duration: 4, waveform: Waveform(samples: samples)),
+                                     settings: SceneSettings())
+
+        #expect(director.waves(frame: 119).count > 1)
+        for frame in 180..<director.frameCount {
+            #expect(director.waves(frame: frame).count == 1, "at frame \(frame)")
+        }
+    }
+
+    @Test func waveCountTakesEffectAtOnce() {
+        var director = SceneDirector(score: toneScore(), settings: SceneSettings())
+        let before = director.waves(frame: 120), state = director.state(frame: 120)
+
+        director.updateLook(settings: SceneSettings(waveCount: 3))
+
+        #expect(director.waves(frame: 120).count == 3)
+        #expect(director.waves(frame: 120) != before)
+        #expect(director.state(frame: 120) == state)
+
+        // A count out of range is held within it.
+        director.updateLook(settings: SceneSettings(waveCount: 99))
+        #expect(director.waves(frame: 121).count == 10)
+        director.updateLook(settings: SceneSettings(waveCount: 0))
+        #expect(director.waves(frame: 121).count == 1)
+    }
+
+    @Test func noSoundKeptGivesNoWaves() {
+        let director = SceneDirector(score: Score(duration: 5), settings: SceneSettings())
+
+        #expect(director.waves(frame: 120).isEmpty)
     }
 
     @Test func endsDark() {
@@ -300,6 +362,17 @@ import WaveCore
 
         #expect(forwards == backwards.reversed())
         #expect(first.state(frame: 500) == forwards[500])
+        for frame in [0, 1, 30, 500, 1200] {
+            #expect(first.waves(frame: frame) == second.waves(frame: frame))
+        }
+    }
+
+    /// A steady 110 Hz tone.
+    private func toneScore(seconds: Int = 5) -> Score {
+        let tone = (0..<seconds * Waveform.rate).map {
+            Int16(8000 * sin(2 * .pi * 110 * Double($0) / Double(Waveform.rate)))
+        }
+        return Score(duration: Double(seconds), waveform: Waveform(samples: tone))
     }
 
     private func note(_ time: Double, pitch: Double = 60, strength: Float = 0.8, clarity: Float = 1) -> NoteEvent {
