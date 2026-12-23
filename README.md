@@ -40,6 +40,12 @@ play.
 
 The volume only changes what you hear. A saved video always has the song at its own level.
 
+The screen does not dim or sleep by itself while a song is playing.
+
+If you bounce the mix again over the same file while it is open, Wavelight notices when you next press play or
+Export. It listens to the song again first, keeping your settings and any title you typed; then press play or Export
+once more.
+
 ## The settings
 
 They are beside the picture, and you see each change straight away.
@@ -61,7 +67,8 @@ Everything except the title is remembered for next time.
 
 1. Press **Export** (⌘E).
 2. Choose **1080p** or **4K**, then **Export…**, and choose where to save.
-3. Wait. You can cancel, and nothing half-made is left behind.
+3. Wait. The Mac will not go to sleep by itself meanwhile, though the screen may. You can cancel with the **Cancel**
+   button (Escape does nothing, so that one key cannot lose a long export), and nothing half-made is left behind.
 
 The video is an MP4 at 60 frames a second, 3 seconds longer than the song so that the picture can fade out.
 
@@ -94,6 +101,8 @@ flashing light. If your audience may be, say in the description that the video h
 - Dragging the position slider stutters when **Ink lingers** is set long.
 - Changing headphones or speakers while playing, Bluetooth delay, and waking from sleep have not been tried on real
   equipment.
+- Closing the lid while a video is being made, or while a song plays, has not been tried.
+- Do not bounce over a song while its video is being made: Wavelight does not check for that.
 - VoiceOver and keyboard-only use have not been fully checked.
 - Copy-protected songs cannot be opened. Nor can silent files, or songs shorter than a second.
 - A file with more than two channels is exported with the first two only.

@@ -26,8 +26,9 @@ Nothing missed its target. 4K export is slower than real time; no target covers 
 
 The release app itself, with its code unchanged: the script puts in a small library that opens a generated song
 (the full test mix, 6.5 minutes), gives the picture 1920 x 1080 pixels in a window, presses space, holds the volume at
-0, and records each Metal drawable's presented time. The Mac was kept awake by an activity assertion from the app
-only. The screen was unlocked, and the window was never hidden.
+0, and records each Metal drawable's presented time. The Mac and its screen were kept awake by an activity assertion
+that this library made, not the app, which then made none while playing. The app has since been given its own, held
+while a song plays; the run was not repeated with it. The screen was unlocked, and the window was never hidden.
 
 | | |
 |---|---|

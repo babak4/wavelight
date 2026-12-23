@@ -13,6 +13,21 @@ extension AppModel {
             + "Choose Export again to make a video of this one."
     static let pictureTrouble = "The picture could not be drawn properly. Closing other apps may help."
 
+    /// The song's file has changed, and is being read again.
+    static func listeningAgain(beforeExport: Bool) -> String {
+        "The song file has changed since it was opened, so Wavelight is listening to it again."
+            + (beforeExport ? " Nothing was exported: choose Export when it has finished." : "")
+    }
+
+    static func listenedAgain(beforeExport: Bool) -> String {
+        "The song file had changed, so Wavelight has listened to it again. Your settings and title are kept."
+            + (beforeExport ? " Nothing was exported: choose Export again." : "")
+    }
+
+    static func songGone(_ url: URL) -> String {
+        "“\(url.lastPathComponent)” is no longer where it was opened from. Put it back, or open the song again."
+    }
+
     static func cannotOpen(_ url: URL) -> String {
         "Wavelight cannot open “\(url.lastPathComponent)”. It opens MP3, WAV, AIFF and M4A files."
     }

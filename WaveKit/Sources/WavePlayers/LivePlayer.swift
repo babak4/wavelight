@@ -6,7 +6,12 @@ import WaveCore
 /// Plays a song, and says which picture belongs to what is being heard.
 @MainActor @Observable public final class LivePlayer {
     /// Turns false by itself once the picture has faded, 3 s after the song, or if there is nothing to play through.
-    public private(set) var isPlaying = false
+    public private(set) var isPlaying = false {
+        // Only here, so that every way of starting and stopping is covered.
+        didSet {
+            if isPlaying != oldValue { awake = isPlaying ? keepAwake() : nil }
+        }
+    }
     /// 0...1. Exported videos keep the song's own level.
     public var volume: Float = 1 {
         didSet { output.setVolume(volume) }
@@ -21,6 +26,9 @@ import WaveCore
     /// The latest time given out since then.
     @ObservationIgnored private var latest = 0.0
     @ObservationIgnored private let output: any SoundOutput
+    /// Kept while playing: letting it go, as going away does too, lets the screen sleep again.
+    @ObservationIgnored private var awake: AnyObject?
+    @ObservationIgnored private let keepAwake: @MainActor () -> AnyObject
     private let frameCount: Int
     private var end: Double { Double(frameCount) / Double(framesPerSecond) }
 
@@ -31,9 +39,12 @@ import WaveCore
         self.init(director: director, output: EngineOutput(song: song.url, end: end))
     }
 
-    init(director: SceneDirector, output: any SoundOutput) {
+    /// - Parameter keepAwake: Returns what keeps the screen on for as long as it is kept.
+    init(director: SceneDirector, output: any SoundOutput,
+         keepAwake: @escaping @MainActor () -> AnyObject = { ScreenWake() }) {
         frameCount = director.frameCount
         self.output = output
+        self.keepAwake = keepAwake
         output.report = { [weak self] in self?.respond(to: $0) }
     }
 
@@ -93,6 +104,20 @@ import WaveCore
             problem = reason
         }
     }
+}
+
+// MARK: - The screen
+
+/// Keeps the display from dimming and sleeping, and so the Mac from idle sleep, for as long as it lives.
+final class ScreenWake {
+    private let activity: any NSObjectProtocol
+
+    init(reason: String = "Playing a song") {
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled], reason: reason)
+    }
+
+    deinit { ProcessInfo.processInfo.endActivity(activity) }
 }
 
 // MARK: - Sound

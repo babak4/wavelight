@@ -29,6 +29,8 @@ struct ExportSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+        // Or Escape would still put the sheet away, and there is no way back to the progress of an export.
+        .interactiveDismissDisabled(model.quitNeedsConfirmation)
         .background(WindowReader {
             // Otherwise the sheet would stop the app from quitting, and so from asking about the export.
             $0.preventsApplicationTerminationWhenModal = false
@@ -63,11 +65,12 @@ struct ExportSheet: View {
             .monospacedDigit()
             .foregroundStyle(.secondary)
         buttons {
+            // Without the Escape key that a Cancel button usually has: one press of it must not lose an export
+            // that may have been running for many minutes.
             Button("Cancel") {
                 model.cancelExport()
                 dismiss()
             }
-            .keyboardShortcut(.cancelAction)
         }
     }
 

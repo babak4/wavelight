@@ -13,6 +13,7 @@ import WaveTestSupport
     private let defaults: UserDefaults
     /// A path, so that what is remembered is written in the temporary folder too.
     private let suite: String
+    private let wakes = Wakes()
 
     init() throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "session-\(UUID().uuidString)")
@@ -293,6 +294,231 @@ import WaveTestSupport
         #expect(self.model().recentSongs.isEmpty)
     }
 
+    // MARK: - A file that changes while its song is open
+
+    @Test func aSongBouncedAgainIsReadAgainBeforePlaying() async throws {
+        let model = model()
+        model.open(try song("Mix", seconds: 2))
+        await model.loading?.value
+        model.settings.title = "Typed by hand"
+        model.settings.artist = "Night Ferry"
+        model.settings.linger = 2.5
+        await model.rebuilding?.value
+        let (number, old) = (model.songNumber, model.player)
+
+        _ = try song("Mix", seconds: 4)
+        model.togglePlay()
+        #expect(old?.isPlaying == false)
+        #expect(model.state == .analysing(0))
+        #expect(model.notice == AppModel.listeningAgain(beforeExport: false))
+        await model.loading?.value
+
+        #expect(model.state == .ready)
+        #expect(model.song?.duration == 4.5)
+        #expect(model.player !== old)
+        #expect(model.player?.isPlaying == false)
+        #expect(model.notice == AppModel.listenedAgain(beforeExport: false))
+        #expect(model.settings.title == "Typed by hand")
+        #expect(model.settings.artist == "Night Ferry")
+        #expect(model.settings.linger == 2.5)
+        #expect(model.songNumber == number)
+
+        model.togglePlay()
+        #expect(model.player?.isPlaying == true)
+        #expect(model.notice == nil)
+    }
+
+    /// A new bounce of the same length has the same size: only its date tells.
+    @Test func aNewDateAloneIsAChange() async throws {
+        let model = model()
+        let url = try song("Same length")
+        model.open(url)
+        await model.loading?.value
+
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)],
+                                              ofItemAtPath: url.path)
+        model.togglePlay()
+        #expect(model.state == .analysing(0))
+    }
+
+    @Test func anUnchangedSongIsNotReadAgain() async throws {
+        let model = model()
+        model.open(try song("Untouched"))
+        await model.loading?.value
+        let player = model.player
+
+        for _ in 1...3 {
+            model.togglePlay()
+            #expect(model.player?.isPlaying == true)
+            model.togglePlay()
+        }
+        #expect(model.askToExport())
+        #expect(model.player === player)
+        #expect(model.notice == nil)
+    }
+
+    /// Only starting looks at the file: pausing must always pause.
+    @Test func pausingDoesNotLookAtTheFile() async throws {
+        let model = model()
+        model.open(try song("Playing"))
+        await model.loading?.value
+        model.togglePlay()
+
+        _ = try song("Playing", seconds: 4)
+        model.togglePlay()
+        #expect(model.state == .ready)
+        #expect(model.player?.isPlaying == false)
+    }
+
+    @Test(arguments: [false, true]) func aTitleThatWasNotTypedFollowsTheFile(cleared: Bool) async throws {
+        let model = model()
+        model.open(try song("Tagged", tag: "Old name"))
+        await model.loading?.value
+        #expect(model.settings.title == "Old name")
+        // Leaving it empty, for no title, is also the user's choice.
+        if cleared { model.settings.title = "" }
+
+        _ = try song("Tagged", seconds: 4, tag: "New name")
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.title == (cleared ? "" : "New name"))
+    }
+
+    @Test func aChangedSongIsReadAgainInsteadOfExported() async throws {
+        let exports = Flag()
+        let model = model(export: { _, _, _, _, _, _ in exports.set() })
+        model.open(try song("Exported"))
+        await model.loading?.value
+        let video = folder.appending(path: "Exported.mp4")
+
+        // Changed while the user was choosing where to save.
+        #expect(model.askToExport())
+        _ = try song("Exported", seconds: 4)
+        model.export(to: video, ofSong: model.songNumber)
+        #expect(model.exporting == nil)
+        #expect(model.state == .analysing(0))
+        #expect(model.notice == AppModel.listeningAgain(beforeExport: true))
+
+        model.export(to: video, ofSong: model.songNumber)
+        #expect(model.notice == AppModel.stillListening)
+        await model.loading?.value
+        #expect(!exports.isSet)
+
+        model.export(to: video, ofSong: model.songNumber)
+        await model.exporting?.value
+        #expect(model.exportOutcome == .finished(video))
+    }
+
+    @Test func askingToExportAChangedSongReadsItAgain() async throws {
+        let model = model()
+        model.open(try song("Asked"))
+        await model.loading?.value
+
+        _ = try song("Asked", seconds: 4)
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.listeningAgain(beforeExport: true))
+        await model.loading?.value
+        #expect(model.notice == AppModel.listenedAgain(beforeExport: true))
+        #expect(model.askToExport())
+    }
+
+    /// As when the bounce finishes while the song is still being listened to.
+    @Test func aChangeDuringAnalysisIsNoticedToo() async throws {
+        let written = Flag()
+        let longer = TestSong.clicks(every: 0.5, count: 8)
+        let model = model { url, _ in
+            let song = try await SongFile(url: url)
+            if !written.set() { try longer.write(to: url) }
+            return (song, busyScore(duration: song.duration))
+        }
+        model.open(try song("Still writing"))
+        await model.loading?.value
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.song?.duration == 4.5)
+    }
+
+    @Test func aSongThatHasGoneSaysSo() async throws {
+        let exports = Flag()
+        let model = model(export: { _, _, _, _, _, _ in exports.set() })
+        let url = try song("Moved")
+        model.open(url)
+        await model.loading?.value
+        let away = folder.appending(path: "away.wav")
+        try FileManager.default.moveItem(at: url, to: away)
+
+        model.togglePlay()
+        #expect(model.player?.isPlaying == false)
+        #expect(model.notice == AppModel.songGone(url))
+        model.dismissNotice()
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.songGone(url))
+        model.export(to: folder.appending(path: "Moved.mp4"), ofSong: model.songNumber)
+        #expect(model.exporting == nil && !exports.isSet)
+        #expect(model.state == .ready)
+
+        // Put back as it was, it plays.
+        try FileManager.default.moveItem(at: away, to: url)
+        model.togglePlay()
+        #expect(model.player?.isPlaying == true)
+        #expect(model.notice == nil)
+    }
+
+    @Test func aChangedSongThatCannotBeReadSaysWhy() async throws {
+        let model = model()
+        let url = try song("Broken")
+        model.open(url)
+        await model.loading?.value
+
+        try Data("not a song".utf8).write(to: url)
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.state == .failed(message: AppModel.message(for: SongError.unreadable)))
+        #expect(model.notice == nil)
+    }
+
+    @Test func anotherSongTakesThePlaceOfOneBeingReadAgain() async throws {
+        let gate = Gate()
+        let loads = Flag()
+        let model = model { url, _ in
+            let song = try await SongFile(url: url)
+            if url.lastPathComponent == "First.wav", loads.set() { await gate.wait() }
+            return (song, busyScore(duration: song.duration))
+        }
+        model.open(try song("First"))
+        await model.loading?.value
+        _ = try song("First", seconds: 4)
+        model.togglePlay()
+        let reading = try #require(model.loading)
+
+        model.open(try song("Second"))
+        await model.loading?.value
+        await gate.open()
+        await reading.value
+        #expect(model.song?.url.lastPathComponent == "Second.wav")
+        #expect(model.settings.title == "Second")
+        #expect(model.notice == nil)
+    }
+
+    @Test func theScreenMaySleepOnceASongIsPutAsideOrExported() async throws {
+        let model = model()
+        model.open(try song("Watched"))
+        await model.loading?.value
+        model.togglePlay()
+        #expect(wakes.held == 1)
+
+        model.open(try song("Next"))
+        #expect(wakes.held == 0)
+        await model.loading?.value
+        model.togglePlay()
+        #expect(wakes.held == 1)
+
+        model.export(to: folder.appending(path: "Next.mp4"), ofSong: model.songNumber)
+        #expect(wakes.held == 0)
+        #expect(wakes.begun == 2)
+        await model.exporting?.value
+    }
+
     @Test(arguments: [(-5.0, 0.1, 0.3, 0.0, 0.0), (50.0, 1.0, 4.0, 1.0, 1.0)])
     func rememberedValuesAreKeptInRange(
         stored: Double, strength: Double, linger: Double, detail: Double, volume: Double
@@ -367,13 +593,25 @@ import WaveTestSupport
         export: @escaping AppModel.Export = { _, _, _, _, _, _ in }
     ) -> AppModel {
         AppModel(defaults: defaults, load: load, export: export,
-                 makePlayer: { _, director in LivePlayer(director: director, output: FakeOutput()) },
+                 makePlayer: { [wakes] _, director in
+                     LivePlayer(director: director, output: FakeOutput(), keepAwake: wakes.hold)
+                 },
                  settleTime: .milliseconds(20))
     }
 
-    private func song(_ name: String, seconds: Double = 2) throws -> URL {
+    /// Writes a song, over any there was. `tag` is a title tag inside the file.
+    private func song(_ name: String, seconds: Double = 2, tag: String? = nil) throws -> URL {
         let url = folder.appending(path: "\(name).wav")
         try TestSong.clicks(every: 0.5, count: Int(seconds * 2)).write(to: url)
+        guard let tag else { return url }
+        func number(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+        var wav = try Data(contentsOf: url)
+        var text = Data(tag.utf8) + [0]
+        let size = text.count
+        if size % 2 == 1 { text.append(0) }
+        wav += Data("LIST".utf8) + number(12 + text.count) + Data("INFOINAM".utf8) + number(size) + text
+        wav.replaceSubrange(4..<8, with: number(wav.count - 8))
+        try wav.write(to: url)
         return url
     }
 

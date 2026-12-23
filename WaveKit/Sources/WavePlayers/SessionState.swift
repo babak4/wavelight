@@ -82,6 +82,10 @@ public enum ExportOutcome: Equatable, Sendable {
     }
 
     private var score: Score?
+    /// The song's file as it was when it was last read.
+    @ObservationIgnored private var stamp: FileStamp?
+    /// Goes up with each reading, the same song again included, so that only the latest is taken up.
+    @ObservationIgnored private var loadNumber = 0
     // Internal so that tests can wait for them.
     @ObservationIgnored private(set) var loading: Task<Void, Never>?
     @ObservationIgnored private(set) var rebuilding: Task<Void, Never>?
@@ -141,32 +145,64 @@ public enum ExportOutcome: Equatable, Sendable {
             return
         }
 
+        (notice, exportOutcome) = (nil, nil)
+        settings.title = ""
+        songNumber += 1
+        read(url)
+    }
+
+    /// Takes a song in from its file.
+    ///
+    /// - Parameter title: A title of the user's, to keep in place of the file's.
+    private func read(_ url: URL, keeping title: String? = nil) {
         loading?.cancel()
         rebuilding?.cancel()
         player?.pause()
         (song, score, player, director) = (nil, nil, nil, nil)
-        (notice, exportOutcome, pictureProblem) = (nil, nil, nil)
-        settings.title = ""
-        songNumber += 1
+        pictureProblem = nil
         state = .analysing(0)
+        // Taken before reading, so that a change made while it is being read is noticed too.
+        stamp = FileStamp(of: url)
+        loadNumber += 1
 
-        loading = Task { [load, number = songNumber] in
+        loading = Task { [load, number = loadNumber] in
             do {
                 let (song, score) = try await load(url) { done in
                     Task { @MainActor in self.analysed(done, of: number) }
                 }
-                guard number == songNumber else { return }
-                try show(song, score)
+                guard number == loadNumber else { return }
+                try show(song, score, keeping: title)
                 remember(recent: url)
             } catch {
-                guard number == songNumber else { return }
+                guard number == loadNumber else { return }
                 // It stays among the recent songs, as its disk may only be away for now.
                 log.error("Opening failed: \(error)")
                 state = .failed(message: Self.message(for: error))
                 // There is nothing left to wait for.
-                if notice == Self.stillListening { notice = nil }
+                let waiting = [Self.stillListening, Self.listeningAgain(beforeExport: false),
+                               Self.listeningAgain(beforeExport: true)]
+                if let notice, waiting.contains(notice) { self.notice = nil }
             }
         }
+    }
+
+    /// Whether the song's file is still as it was read, so that the picture belongs to the sound. A musician may
+    /// well bounce the mix again to the same place: the song is then read again. If the file has changed or gone,
+    /// says so.
+    private func songIsAsRead(beforeExport: Bool) -> Bool {
+        guard let song else { return false }
+        guard let now = FileStamp(of: song.url) else {
+            notice = Self.songGone(song.url)
+            return false
+        }
+        guard now == stamp else {
+            notice = Self.listeningAgain(beforeExport: beforeExport)
+            read(song.url, keeping: settings.title == song.title ? nil : settings.title)
+            return false
+        }
+        // It is back, if it had gone.
+        if notice == Self.songGone(song.url) { notice = nil }
+        return true
     }
 
     public func clearRecentSongs() {
@@ -176,19 +212,24 @@ public enum ExportOutcome: Equatable, Sendable {
 
     private func analysed(_ done: Double, of number: Int) {
         // Reports may arrive late, or out of order.
-        guard number == songNumber, case .analysing(let before) = state, done > before else { return }
+        guard number == loadNumber, case .analysing(let before) = state, done > before else { return }
         state = .analysing(done)
     }
 
-    private func show(_ song: SongFile, _ score: Score) throws {
-        settings.title = song.title
+    private func show(_ song: SongFile, _ score: Score, keeping title: String?) throws {
+        settings.title = title ?? song.title
         let director = SceneDirector(score: score, settings: settings)
         let player = try makePlayer(song, director)
         player.volume = volume
         (self.song, self.score, self.player, self.director) = (song, score, player, director)
         directorNumber += 1
         state = .ready
-        if notice == Self.stillListening { notice = nil }
+        switch notice {
+        case Self.stillListening: notice = nil
+        case Self.listeningAgain(beforeExport: false): notice = Self.listenedAgain(beforeExport: false)
+        case Self.listeningAgain(beforeExport: true): notice = Self.listenedAgain(beforeExport: true)
+        default: break
+        }
     }
 
     private func remember(recent url: URL) {
@@ -202,7 +243,13 @@ public enum ExportOutcome: Equatable, Sendable {
 
     public func togglePlay() {
         guard state == .ready, let player else { return }
-        if player.isPlaying { player.pause() } else { player.play() }
+        if player.isPlaying {
+            player.pause()
+        } else if songIsAsRead(beforeExport: false) {
+            // What was said of an earlier change has been acted on.
+            if notice == Self.listenedAgain(beforeExport: false) { notice = nil }
+            player.play()
+        }
     }
 
     public func seek(to time: Double) {
@@ -249,7 +296,7 @@ public enum ExportOutcome: Equatable, Sendable {
         switch state {
         case .ready:
             (notice, exportOutcome) = (nil, nil)
-            return true
+            return songIsAsRead(beforeExport: true)
         case .empty, .failed: notice = Self.noSongToExport
         case .analysing: notice = Self.stillListening
         case .exporting: notice = Self.alreadyExporting
@@ -264,7 +311,11 @@ public enum ExportOutcome: Equatable, Sendable {
             notice = Self.songChanged
             return
         }
-        guard state == .ready, let song, let score else { return }
+        if case .analysing = state {
+            notice = Self.stillListening
+            return
+        }
+        guard state == .ready, songIsAsRead(beforeExport: true), let song, let score else { return }
         player?.pause()
         exportNumber += 1
         (notice, exportOutcome, timeLeft) = (nil, nil, nil)
@@ -326,3 +377,20 @@ public enum ExportOutcome: Equatable, Sendable {
 }
 
 private let log = Logger(subsystem: "Wavelight", category: "Session")
+
+/// What tells one version of a file from the next.
+private struct FileStamp: Equatable {
+    private let size: Int
+    private let modified: Date
+
+    /// Nil if the file is not there.
+    init?(of url: URL) {
+        // Of what a link leads to, and asked afresh each time: a URL remembers what it was told.
+        let path = url.resolvingSymlinksInPath().path
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = attributes[.size] as? Int, let modified = attributes[.modificationDate] as? Date
+        else { return nil }
+        self.size = size
+        self.modified = modified
+    }
+}

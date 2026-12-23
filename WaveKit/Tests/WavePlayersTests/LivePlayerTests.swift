@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Metal
+import Synchronization
 import Testing
 import WaveAnalysis
 import WaveCore
@@ -147,6 +148,91 @@ import WaveTestSupport
     @Test func passesOnTheVolume() {
         player.volume = 0.3
         #expect(output.volume == 0.3)
+    }
+}
+
+/// The screen is kept on only while a song is being watched.
+@MainActor @Suite struct ScreenWakeTests {
+    private let output = FakeOutput()
+    private let wakes = Wakes()
+
+    private func player() -> LivePlayer {
+        LivePlayer(director: SceneDirector(score: busyScore(duration: 20), settings: SceneSettings()),
+                   output: output, keepAwake: wakes.hold)
+    }
+
+    @Test func holdsOnceWhilePlayingAndNotWhenPaused() {
+        let player = player()
+        player.seek(to: 4)
+        player.pause()
+        #expect(wakes.begun == 0)
+
+        for round in 1...5 {
+            player.play()
+            player.play()
+            for time in [2.0, 9, 1] { player.seek(to: time) }
+            output.report?(.began)
+            output.report?(.changed)
+            #expect(wakes.held == 1)
+            player.pause()
+            player.pause()
+            player.seek(to: 3)
+            #expect(wakes.held == 0)
+            #expect(wakes.begun == round)
+        }
+    }
+
+    @Test func letsGoAtTheEndOfThePicture() {
+        let player = player()
+        player.play()
+        output.played = 22
+        // The song is over, but the picture is still fading, and still being watched.
+        #expect(wakes.held == 1)
+        output.report?(.ended)
+        #expect(wakes.held == 0)
+
+        player.play()
+        #expect(wakes.held == 1)
+        player.seek(to: 50)
+        #expect(wakes.held == 0)
+        #expect(wakes.begun == 2)
+    }
+
+    @Test func letsGoWhenTheSoundFails() {
+        let player = player()
+        player.play()
+        output.report?(.failed("No sound."))
+        #expect(wakes.begun == 1)
+        #expect(wakes.held == 0)
+    }
+
+    @Test func letsGoWhenThePlayerDoes() {
+        var player: LivePlayer? = player()
+        player?.play()
+        #expect(wakes.held == 1)
+        player = nil
+        #expect(wakes.held == 0)
+    }
+
+    /// The real one, as the system lists it.
+    @Test func theSystemIsToldToKeepTheDisplayOn() throws {
+        let reason = "Test \(UUID().uuidString)"
+        func listed() throws -> [Substring] {
+            let pmset = Process(), pipe = Pipe()
+            pmset.executableURL = URL(filePath: "/usr/bin/pmset")
+            pmset.arguments = ["-g", "assertions"]
+            pmset.standardOutput = pipe
+            try pmset.run()
+            let text = String(decoding: try pipe.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+            pmset.waitUntilExit()
+            return text.split(separator: "\n").filter { $0.contains(reason) }
+        }
+        var wake: ScreenWake? = ScreenWake(reason: reason)
+        let held = try listed()
+        #expect(held.contains { $0.contains("PreventUserIdleDisplaySleep") }, "\(held)")
+        withExtendedLifetime(wake) {}
+        wake = nil
+        #expect(try listed().isEmpty)
     }
 }
 
@@ -362,6 +448,28 @@ import WaveTestSupport
 }
 
 // MARK: - Helpers
+
+/// Stands in for what keeps the screen on, and counts.
+@MainActor final class Wakes {
+    private final class Hold {
+        private let released: @Sendable () -> Void
+        init(released: @escaping @Sendable () -> Void) { self.released = released }
+        deinit { released() }
+    }
+
+    private final class Count: Sendable {
+        let value = Mutex(0)
+    }
+
+    private(set) var begun = 0
+    private let ended = Count()
+    var held: Int { begun - ended.value.withLock { $0 } }
+
+    func hold() -> AnyObject {
+        begun += 1
+        return Hold { [ended] in ended.value.withLock { $0 += 1 } }
+    }
+}
 
 /// An output whose clock is set by hand.
 final class FakeOutput: SoundOutput, @unchecked Sendable {
