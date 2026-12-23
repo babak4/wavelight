@@ -313,6 +313,24 @@ import WaveCore
         }
     }
 
+    /// A wave let go in near silence shows only faintly.
+    @Test func aQuietWaveIsFaint() throws {
+        // Two seconds so quiet beside the two after them that a window of them peaks at about 0.075, half of what
+        // a wave needs to show in full.
+        let samples = (0..<4 * Waveform.rate).map { index -> Int16 in
+            let level = index < 2 * Waveform.rate ? 601.0 : 16_000
+            return Int16(level * sin(2 * .pi * 110 * Double(index) / Double(Waveform.rate)))
+        }
+        let director = SceneDirector(score: Score(duration: 4, waveform: Waveform(samples: samples)),
+                                     settings: SceneSettings())
+
+        let waves = director.waves(frame: 91)
+        let peak = try #require(waves[0].points.map(abs).max())
+        #expect(abs(peak - 0.075) < 0.002)
+        #expect(waves.count == 10 && waves[0].strength == 1)
+        #expect(waves.dropFirst().allSatisfy { abs($0.strength - 0.5) < 0.02 }, "\(waves.map(\.strength))")
+    }
+
     @Test func waveCountTakesEffectAtOnce() {
         var director = SceneDirector(score: toneScore(), settings: SceneSettings())
         let before = director.waves(frame: 120), state = director.state(frame: 120)

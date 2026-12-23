@@ -59,6 +59,43 @@ import WaveCore
         #expect(old.differs(from: bare, across: 0.6..<0.8))
     }
 
+    /// A wave let go in near silence is drawn the fainter for it.
+    @Test func strengthDimsAWave() throws {
+        let stage = try Stage()
+        let flat = [Float](repeating: 0, count: Waveform.windowCount)
+        let bare = stage.show(FrameState(loudness: 1), waves: [Wave(points: flat)])
+        let seen = [1, 0.3].map { strength in
+            let earlier = Wave(points: flat, age: 0.5, strength: Float(strength))
+            return stage.show(FrameState(loudness: 1), waves: [Wave(points: flat), earlier])
+                .greatestDifference(from: bare).amount
+        }
+
+        #expect(seen[1] > 0 && seen[1] < 0.5 * seen[0], "\(seen)")
+    }
+
+    @Test func youngWavesEndGently() throws {
+        let stage = try Stage()
+        let flat = [Float](repeating: 0, count: Waveform.windowCount)
+        // A strength of nothing draws nothing, so what differs between the two is the young wave's own light.
+        func show(strength: Float) -> Picture {
+            stage.show(FrameState(loudness: 1), waves: [Wave(points: flat, age: 2 / 54, strength: strength)])
+        }
+        let added = show(strength: 1).lightInColumns(addedTo: show(strength: 0), between: 0.65..<0.75)
+        // The picture darkens towards its corners, as `drawPicture` in Scene.metal has it, which is no part of the
+        // wave's end. The wave lies 0.195 above the middle.
+        let light = added.enumerated().map { column, sum in
+            let across = (Double(column) + 0.5) / Double(added.count) - 0.5
+            return Double(sum) / pow(1 - (across * across + 0.195 * 0.195) * 0.55, 0.88)
+        }
+
+        // From where it is still nearly whole to where it is all but gone.
+        let whole = light[Int(0.85 * Double(light.count))]
+        let lastWhole = try #require(light.lastIndex { $0 >= 0.85 * whole })
+        let lastSeen = try #require(light.lastIndex { $0 >= 0.1 * whole })
+        let fall = Double(lastSeen - lastWhole) / Double(light.count)
+        #expect(whole > 0 && fall >= 0.04, "It falls away over \(fall) of the width, ending at column \(lastSeen)")
+    }
+
     @Test(arguments: [SIMD2<Float>(0.5, 0.74), SIMD2(0.15, 0.88), SIMD2(0.85, 0.81)])
     func lightningStaysInTheSky(place: SIMD2<Float>) throws {
         let stage = try Stage()
@@ -404,6 +441,18 @@ struct Picture: Equatable {
         return (0..<height).contains { row in
             let start = (row * width + columns.lowerBound) * 4, end = (row * width + columns.upperBound) * 4
             return bytes[start..<end] != other.bytes[start..<end]
+        }
+    }
+
+    /// How much light each column has that the same one of another picture of its size has not, between two
+    /// heights, 0...1.
+    func lightInColumns(addedTo other: Picture, between heights: Range<Double>) -> [Int] {
+        let rows = Int((1 - heights.upperBound) * Double(height))..<Int((1 - heights.lowerBound) * Double(height))
+        return (0..<width).map { column in
+            rows.reduce(0) { sum, row in
+                let pixel = (row * width + column) * 4
+                return (0..<3).reduce(sum) { $0 + Int(bytes[pixel + $1]) - Int(other.bytes[pixel + $1]) }
+            }
         }
     }
 

@@ -99,8 +99,10 @@ static float3 waveLines(float2 p, constant Scene &scene, Waves waves) {
         float age = waves.lines[line].age;
         // Each sinks towards the horizon as it goes, and grows less high.
         float middle = horizon + 0.10 * pow(1 - age, 1.5);
-        float rise = 0.09 * (1 - 0.85 * age);
-        float shows = (age == 0 ? 1 : 0.6 * pow(1 - age, 1.5)) * waves.lines[line].strength;
+        // An earlier one is held well below and well inside the front one from the first, so that they do not
+        // tangle. The height eases down, so that it does not jump as it is let go.
+        float rise = 0.09 * (1 - 0.85 * age) * (1 - 0.55 * smoothstep(0.0, 0.2, age));
+        float shows = (age == 0 ? 1 : 0.42 * pow(1 - age, 1.5)) * waves.lines[line].strength;
         // Beyond where its glow adds less than 1/2000 of full light there is nothing to see, and the fainter it
         // is the sooner that comes. Skipping the rest saves much time, above all on noise.
         float spread = log(max(200 * shows * (1 - age), 4.0)) / 46;
@@ -142,8 +144,8 @@ static float3 waveLines(float2 p, constant Scene &scene, Waves waves) {
         float light = exp(-away * away * 220000 / (1 + 6 * age)) * 0.85
             + exp(-abs(p.y - height) * 46) * 0.10 * (1 - age);
 
-        // An earlier wave's ends fade away, coming in gently so that it leaves the front one whole.
-        float ends = mix(1.0, smoothstep(0.0, 0.08, min(u, 1 - u)), smoothstep(0.0, 0.15, age));
+        // An earlier wave's ends fade away. The front one runs to the edges of the picture.
+        float ends = age == 0 ? 1 : smoothstep(0.0, 0.08, min(u, 1 - u));
         colour += mix(float3(0.25, 0.95, 0.95), float3(0.62, 0.38, 1), age) * light * shows * ends;
     }
     return colour * (0.35 + 0.65 * scene.loudness);
