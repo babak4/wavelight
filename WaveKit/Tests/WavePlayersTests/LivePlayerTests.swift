@@ -364,7 +364,7 @@ import WaveTestSupport
 // MARK: - Helpers
 
 /// An output whose clock is set by hand.
-private final class FakeOutput: SoundOutput, @unchecked Sendable {
+final class FakeOutput: SoundOutput, @unchecked Sendable {
     var played = 0.0
     var delay = 0.0
     var report: (@MainActor @Sendable (SoundEvent) -> Void)?
