@@ -15,8 +15,8 @@ private func tone(_ hertz: Double, level: Double, seconds: Double = 2) -> Wavefo
     #expect(abs(Double(rises) - hertz * 0.04) <= 1)
 }
 
-@Test func holdsSteadyBetweenFrames() {
-    let wave = tone(110, level: 0.5)
+@Test(arguments: [41.2, 55, 110, 200, 400, 440, 1000]) func holdsSteadyBetweenFrames(hertz: Double) {
+    let wave = tone(hertz, level: 0.5)
     for frame in 30..<90 {
         let now = wave.window(at: Double(frame) / 60), next = wave.window(at: Double(frame + 1) / 60)
         #expect(zip(now, next).allSatisfy { abs($0 - $1) < 0.15 })
@@ -36,6 +36,13 @@ private func tone(_ hertz: Double, level: Double, seconds: Double = 2) -> Wavefo
     #expect(wave.window(at: 10) == [Float](repeating: 0, count: 240))
     #expect(wave.window(at: 0).count == 240 && wave.window(at: 2).count == 240)
     #expect(Waveform().window(at: 0) == [Float](repeating: 0, count: 240))
+}
+
+/// Full level is the song's, not the window's, so a quiet passage shows small.
+@Test func measuresAgainstTheWholeSong() {
+    let wave = Waveform(samples: tone(110, level: 0.8).samples + tone(110, level: 0.08).samples)
+    #expect(wave.window(at: 1).max()! > 0.7)
+    #expect(wave.window(at: 3).max()! < 0.2)
 }
 
 /// Only the samples are kept: what full level is comes from them again.
