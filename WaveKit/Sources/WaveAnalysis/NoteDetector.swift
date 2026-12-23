@@ -147,8 +147,10 @@ private struct Peak {
     let own: Float
     /// The amplitude over the average of the spectrum around it.
     let prominence: Float
-    /// 0...1, and over a half if this frequency shows that it was struck.
-    var struck: Float
+    /// The energy around it and its overtones, just after the onset over just before.
+    let gain: Float
+    /// Whether it swelled up where nothing had sounded for a while.
+    let swells: Bool
 }
 
 /// Tells what began at a moment from what was already sounding, frequency by frequency.
@@ -204,9 +206,60 @@ func spectrum(of samples: [Float], from first: Int, length: Int, _ transform: Tr
     return vDSP.multiply(1 / vDSP.sum(hann), transform.magnitudes(of: piece))
 }
 
+/// `count` samples from `first`, with silence before the song and after it.
+private func stretch(of samples: [Float], from first: Int, count: Int) -> [Float] {
+    if first >= 0, first + count <= samples.count { return Array(samples[first..<first + count]) }
+    return (first..<first + count).map { samples.indices.contains($0) ? samples[$0] : 0 }
+}
+
+/// The levels of a sine and of its first two overtones at some samples, seen through windows of `count` samples.
+private func levels(of frequency: Double, in samples: [Float], at centres: [Int], window count: Int) -> [[Float]] {
+    let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: count, isHalfWindow: false)
+    return (1...3).map { number in
+        let angle = (0..<count).map { Float(2 * .pi * frequency * Double(number) / outputRate * Double($0)) }
+        let cosine = vDSP.multiply(hann, vForce.cos(angle)), sine = vDSP.multiply(hann, vForce.sin(angle))
+        return centres.map { centre in
+            let piece = stretch(of: samples, from: centre - count / 2, count: count)
+            return hypot(vDSP.dot(piece, cosine), vDSP.dot(piece, sine))
+        }
+    }
+}
+
+/// How suddenly a frequency begins at an onset. A struck note jumps, however loud it was a moment ago. A held
+/// sound that swells, beats or trembles climbs more slowly.
+private func suddenness(of frequency: Double, in samples: [Float], at start: Int) -> Float {
+    // Every 5 ms, from 60 ms before the onset to 60 ms after it.
+    let centres = (-12...12).map { start + $0 * 240 }
+    func most(_ levels: [Float]) -> Float { max(vDSP.maximum(levels[13...]), 1e-9) }
+    /// The most that comes within 25 ms.
+    func fastest(_ levels: [Float]) -> Float { (10..<22).reduce(0) { max($0, levels[$1] - levels[$1 - 5]) } }
+    func together(_ levels: [[Float]]) -> [Float] {
+        centres.indices.map { index in sqrt(levels.reduce(0) { $0 + $1[index] * $1[index] }) }
+    }
+    let short = levels(of: frequency, in: samples, at: centres, window: 1024), all = together(short)
+    let long = together(levels(of: frequency, in: samples, at: centres, window: 2048))
+    // Of the level it reaches, and of what it climbs to get there.
+    let ofLevel = min(fastest(short[0]) / most(short[0]), fastest(all) / most(all))
+    let ofClimb = fastest(long) / max(most(long) - vDSP.minimum(long[..<13]), 1e-9)
+    return ofLevel + 1.45 * min(ofClimb, 1)
+}
+
+/// The most that comes within 25 ms of the level that a frequency reaches by 0.2 s after an onset.
+private func climb(of frequency: Double, in samples: [Float], at start: Int) -> Float {
+    let levels = levels(of: frequency, in: samples, at: (-1...8).map { start + $0 * 1200 }, window: 1024)[0]
+    return levels.indices.dropFirst().reduce(0) { max($0, levels[$1] - levels[$1 - 1]) } / max(vDSP.maximum(levels), 1e-9)
+}
+
+/// The most that a frequency has reached in the second before `frame`.
+private func loudest(of frequency: Double, before frame: Int, _ s: Spectrogram) -> Float {
+    let bin = Int((frequency * Double(s.window) / outputRate).rounded())
+    return (max(frame - 100, 0)..<max(frame - 2, 0)).reduce(0) { max($0, vDSP.maximum(s.frames[$1][bin - 1...bin + 1])) }
+}
+
 /// The peaks between 40 Hz and 6 kHz after the onset at `frame`, lowest first. `taken` is the drums that were
 /// taken out of `samples`.
-private func peaks(in samples: [Float], at frame: Int, length: Int, _ transform: Transform, _ taken: [Float]) -> [Peak] {
+private func peaks(in samples: [Float], at frame: Int, length: Int, _ s: Spectrogram, _ transform: Transform,
+                   _ taken: [Float]) -> [Peak] {
     let start = frame * hop
     let after = spectrum(of: samples, from: start, length: length, transform)
     let before = spectrum(of: samples, from: start - shortestPiece - hop / 2, length: shortestPiece, transform)
@@ -227,18 +280,14 @@ private func peaks(in samples: [Float], at frame: Int, length: Int, _ transform:
                            isHalfWindow: false)
     let present = weighted(vDSP.multiply(1 / vDSP.sum(hann), hann), from: 0)
 
-    /// The energy at a frequency and its first overtones.
+    /// The energy within a semitone of a frequency and of its first overtones. Vibrato moves it about in there.
     func energy(_ levels: [Float], _ frequency: Double) -> Float {
-        (1...6).map { frequency * Double($0) }.filter { $0 < 20_000 }.reduce(0) { sum, wanted in
-            let slack = max(wanted * 0.015, 4)
-            let level = vDSP.maximum(levels[Int((wanted - slack) / binWidth)...Int((wanted + slack) / binWidth)])
-            return sum + level * level
+        (1...6).map { frequency * Double($0) }.filter { $0 < 18_000 }.reduce(0) { sum, wanted in
+            let slack = max(wanted * 0.0595, 12)
+            return sum + vDSP.sumOfSquares(levels[Int((wanted - slack) / binWidth)...Int((wanted + slack) / binWidth)])
         }
     }
-    /// 0 half of `width` below `middle`, and 1 half of it above.
-    func likely(_ value: Float, above middle: Float, width: Float) -> Float {
-        min(max((value - middle) / width + 0.5, 0), 1)
-    }
+    let soon = length == shortestPiece ? after : spectrum(of: samples, from: start, length: shortestPiece, transform)
 
     let range = Int(40 / binWidth)..<Int(6000 / binWidth)
     let least = max(0.03 * vDSP.maximum(after[range]), 0.0005)
@@ -269,20 +318,16 @@ private func peaks(in samples: [Float], at frame: Int, length: Int, _ transform:
         let step = hypot(steps.real[bin], steps.imaginary[bin])
         // What is new stands at its own frequency. Beside a held one there is only the edge of it.
         let own = step / (bin - near...bin + near).reduce(Float(0)) { max($0, hypot(steps.real[$1], steps.imaginary[$1])) }
-        let gain = energy(after, frequency) / max(energy(before, frequency), 1e-12)
-        // A held sound that fades for a moment as its neighbours beat with it.
-        let slack = min(near, Int(frequency * 0.012 / binWidth))
-        let fades = frequency > 300 && vDSP.maximum(before[bin - slack...bin + slack]) > 0.5 * amplitude
-            && step > 1.5 * amplitude && prompt < 0.68 * step
-
+        let gain = energy(soon, frequency) / max(energy(before, frequency), 1e-12)
         let wide = max(8, Int((frequency * 0.3 / binWidth).rounded()))
         let around = vDSP.mean(after[max(bin - wide, 0)..<bin + wide])
-        let struck = new == 0 || fades ? 0 : likely(step / amplitude, above: 0.3, width: 0.4)
-            * likely(prompt / amplitude, above: 0.2, width: 0.2)
-            * likely(own, above: 0.3, width: 0.2) * likely(gain, above: 0.5, width: 0.4)
+        // A note may swell up in a tenth of a second, where nothing at its pitch has sounded for a while.
+        let swells = gain > 8 && loudest(of: frequency, before: frame, s) < 0.4 * amplitude
+            && climb(of: frequency, in: samples, at: start) > 0.2
+        let fresh = max(min(new, amplitude), swells ? amplitude - vDSP.maximum(before[bin - near...bin + near]) : 0)
         return Peak(frequency: frequency, amplitude: amplitude,
-                    fresh: own > 0.2 ? max(min(new, amplitude) - 0.1 * (drum.isEmpty ? 0 : drum[bin]), 0) : 0,
-                    prompt: prompt, own: own, prominence: amplitude / around, struck: struck)
+                    fresh: own > 0.2 || swells ? max(fresh - 0.1 * (drum.isEmpty ? 0 : drum[bin]), 0) : 0,
+                    prompt: prompt, own: own, prominence: amplitude / around, gain: gain, swells: swells)
     }
 }
 
@@ -313,24 +358,29 @@ private func overtones(of frequency: Double, among peaks: [Peak], after number: 
 private func candidates(in samples: [Float], at onset: Int, until next: Int, _ s: Spectrogram,
                         _ transform: Transform, _ taken: [Float]) -> [NoteCandidate] {
     let length = min(max((next - onset) * hop, shortestPiece), longestPiece)
-    var peaks = peaks(in: samples, at: onset, length: length, transform, taken)
+    var peaks = peaks(in: samples, at: onset, length: length, s, transform, taken)
     let loudest = peaks.map(\.amplitude).max() ?? 0
     var found: [NoteCandidate] = []
 
-    // Held sounds waver, and their overtones faster than they do. A rise at an overtone of a held sound is
-    // likely that, less so if it rises together with an overtone of its own.
-    var explained = [Float](repeating: 0, count: peaks.count)
+    // What the overtones of what was already sounding may reach.
+    var held = [Float](repeating: 0, count: peaks.count)
     for number in peaks.indices {
-        let held = max(peaks[number].amplitude - peaks[number].fresh, 0)
-        for (other, most) in overtones(of: peaks[number].frequency, among: peaks, after: number) where held > 0.001 {
-            let octave = 2 * peaks[other].frequency
-            let alone = !peaks[other...].contains { abs($0.frequency - octave) < 0.02 * octave && $0.fresh > 0.2 * peaks[other].fresh }
-            explained[other] += most * held * (alone ? 0.8 : 0.2)
+        let old = peaks[number].amplitude - peaks[number].fresh
+        for (other, most) in overtones(of: peaks[number].frequency, among: peaks, after: number) where old > 0.001 {
+            held[other] += most * old
         }
     }
-    for number in peaks.indices where explained[number] > 0 {
-        let share = explained[number] / max(peaks[number].fresh, 1e-6)
-        peaks[number].struck *= share > 0.2 && peaks[number].own < 0.45 ? 0 : min(max(1.5 - 1.5 * share, 0), 1)
+    // Held sounds waver, and their overtones faster than they do. A rise at an overtone of a held sound is
+    // likely that.
+    let shares = peaks.indices.map { held[$0] / max(peaks[$0].fresh, 1e-6) }
+    /// 0...1, and over a half if it was struck. The weights are those that best told struck notes from held
+    /// sounds with vibrato, tremolo or detune, in made-up mixes.
+    func struck(_ number: Int) -> Float {
+        let peak = peaks[number]
+        if peak.swells { return 1 }
+        let score = suddenness(of: peak.frequency, in: samples, at: onset * hop)
+            + (peak.gain < 1 ? 0.4 : 0.17) * log2(min(max(peak.gain, 0.25), 16)) - 0.25 * min(shares[number], 2)
+        return min(max((score - 1.84) / 0.12 + 0.5, 0), 1)
     }
 
     // From the lowest up, each note accounts for as much of the peaks at its overtones as it plausibly can.
@@ -349,7 +399,7 @@ private func candidates(in samples: [Float], at onset: Int, until next: Int, _ s
         }
         let candidate = NoteCandidate(time: Double(onset) * s.hop, duration: duration(of: pitch, from: onset, s),
                                       pitch: pitch, amplitude: sqrt(energy), prominence: peak.prominence,
-                                      loudest: loudest, promptness: peak.prompt, suddenness: peak.struck)
+                                      loudest: loudest, promptness: peak.prompt, suddenness: struck(number))
         // Two peaks that round to the same semitone are one note: the louder.
         if found.last?.pitch != pitch {
             found.append(candidate)

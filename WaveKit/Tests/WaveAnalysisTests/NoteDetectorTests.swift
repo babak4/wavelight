@@ -43,15 +43,17 @@ private func reverberant(_ samples: [Float], _ amount: Float) -> [Float] {
     return wet
 }
 
-/// Bass drums that fall to 55 Hz and ring on, distorted the more the higher `drive` is.
-private func addKicks(at times: [Double], drive: Double, to samples: inout [Float]) {
+/// Bass drums that fall to `end` Hz from `above` that, `fall` being the time they take, and ring on. They are
+/// distorted the more the higher `drive` is.
+private func addKicks(at times: [Double], drive: Double, end: Double = 55, above: Double = 105, fall: Double = 0.02,
+                      decay: Double = 6, to samples: inout [Float]) {
     for time in times {
         var phase = 0.0
         for index in 0..<16_800 {
             let t = Double(index) / 48_000
-            phase += (55 + 105 * exp(-t / 0.02)) / 48_000
-            let wave = tanh(drive * sin(2 * .pi * phase)) / tanh(drive)
-            samples[Int(time * 48_000) + index] += Float(0.6 * wave * exp(-6 * t) * min(Double(16_800 - index) / 480, 1))
+            phase += (end + above * exp(-t / fall)) / 48_000
+            let sine = sin(2 * .pi * phase), wave = drive == 0 ? sine : tanh(drive * sine) / tanh(drive)
+            samples[Int(time * 48_000) + index] += Float(0.6 * wave * exp(-decay * t) * min(Double(16_800 - index) / 480, 1))
         }
     }
 }
@@ -196,6 +198,49 @@ func findsASoftBassStruckWithEveryKick(pitch: Double, partials: Int) {
     var samples = [Float](repeating: 0, count: 48_000 * 20)
     addKicks(at: (0..<34).map { 0.3 + 0.566 * Double($0) }, drive: drive, to: &samples)
     #expect(shown(detectNotes(samples)).count <= 3)
+}
+
+/// Nor is one that falls from another pitch, to another, or in another time.
+@Test(arguments: [
+    (drive: 3.0, end: 55.0, above: 105.0, fall: 0.025, decay: 6.0), (3, 55, 105, 0.05, 6), (3, 60, 150, 0.03, 4),
+    (3, 55, 105, 0.08, 3), (0, 55, 105, 0.03, 6), (5, 45, 250, 0.04, 9), (1, 50, 180, 0.06, 3), (5, 60, 120, 0.015, 9),
+])
+func aBassDrumOfAnyShapeIsNotANote(kick: (drive: Double, end: Double, above: Double, fall: Double, decay: Double)) {
+    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    addKicks(at: (0..<34).map { 0.3 + 0.566 * Double($0) }, drive: kick.drive, end: kick.end, above: kick.above,
+             fall: kick.fall, decay: kick.decay, to: &samples)
+    #expect(shown(detectNotes(samples)).count <= 3)
+}
+
+/// A held chord that wavers has no new notes, whether its pitch or its level moves or it beats with itself.
+@Test(arguments: [
+    (detune: 0.0, vibrato: 30.0, rate: 5.0, tremolo: 0.0, most: 10), (0, 60, 6, 0, 10), (15, 0, 0, 0, 10), (0, 0, 8, 0.4, 40),
+])
+func aWaveringChordHasNoNewNotes(chord: (detune: Double, vibrato: Double, rate: Double, tremolo: Double, most: Int)) {
+    var samples = [Float](repeating: 0, count: 48_000 * 20)
+    for pitch in [57.0, 60, 64, 69] {
+        for cents in chord.detune > 0 ? [-chord.detune, chord.detune] : [0] {
+            var phase = 0.0
+            for index in samples.indices {
+                let t = Double(index) / 48_000, turn = sin(2 * .pi * chord.rate * t)
+                phase += 440 * pow(2, (pitch - 69 + (cents + chord.vibrato * turn) / 100) / 12) / 48_000
+                let wave = (1...8).reduce(0.0) { $0 + sin(2 * .pi * phase * Double($1)) / Double($1) }
+                samples[index] += Float(0.05 * min(t, 1) * (1 + chord.tremolo * turn) * wave)
+            }
+        }
+    }
+    #expect(shown(detectNotes(samples)).filter { $0.time > 1.2 }.count <= chord.most)
+}
+
+/// Lead lines swell into each note.
+@Test func findsAMelodyThatSwells() {
+    var samples = [Float](repeating: 0, count: 48_000 * 12)
+    let melody = (0..<16).map { (time: 2 + 0.5 * Double($0), pitch: [69.0, 72, 76, 74][$0 % 4]) }
+    for note in melody { addTone(note.pitch, at: note.time, length: 0.45, level: 0.15, attack: 0.1, to: &samples) }
+    let found = shown(detectNotes(samples))
+    let heard = melody.filter { note in found.contains { abs($0.time - note.time) <= 0.05 && abs($0.pitch - note.pitch) <= 1 } }
+    #expect(heard.count >= 12)
+    #expect(found.count - heard.count <= 2)
 }
 
 /// The same few notes on every beat are not part of the drum either.

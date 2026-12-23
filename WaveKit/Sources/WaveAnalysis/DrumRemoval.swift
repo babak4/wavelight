@@ -5,14 +5,13 @@ import Foundation
 let beforeKick = Int(outputRate) / 50
 /// Above a bass drum's sweep, and above the overtones that a bass note struck with every drum would leave
 /// behind, which would otherwise be heard as notes of their own.
-private let drumCeiling = 700.0
+let drumCeiling = 700.0
 private let kickLength = Int(outputRate) * 25 / 100
 
-/// What is below `drumCeiling`, with nothing delayed.
-private func bottom(of samples: [Float]) -> [Float] {
-    let reach = 240
+/// What is below a frequency, with nothing delayed. A filter that reaches further cuts more sharply.
+func bottom(of samples: [Float], below ceiling: Double = drumCeiling, reach: Int = 240) -> [Float] {
     var filter = (-reach...reach).map { offset -> Float in
-        let x = 2 * drumCeiling / outputRate * Double(offset)
+        let x = 2 * ceiling / outputRate * Double(offset)
         let sinc = offset == 0 ? 1 : sin(.pi * x) / (.pi * x)
         return Float(sinc * (0.5 + 0.5 * cos(.pi * Double(offset) / Double(reach + 1))))
     }
@@ -36,6 +35,14 @@ struct Undrummed {
     var taken: [Float] = []
 }
 
+/// How many samples before `noticed` a typical strike begins. 0 if that cannot be told.
+private func beginning(of strike: [Float], before noticed: Int) -> Int {
+    let block = 240, clear = 0.25 * vDSP.maximumMagnitude(strike)
+    var first = noticed
+    while first >= block, vDSP.maximumMagnitude(strike[first - block..<first]) > clear { first -= block }
+    return first >= block ? noticed - first : 0
+}
+
 /// The song with its bass drums taken away, so that their sweeps are not heard as notes and do not hide
 /// the bass. A song's bass drum mostly sounds the same each time, while what plays with it changes: the
 /// middle value of each sample over all the strikes is the drum, and whatever is played with most strikes.
@@ -49,7 +56,7 @@ func removingKicks(_ samples: [Float], at times: [Double]) -> Undrummed {
         (first..<first + count).map { low.indices.contains($0) ? low[$0] : 0 }
     }
     var starts = times.map { Int(($0 * outputRate).rounded()) - beforeKick }
-    let compared = beforeKick + Int(outputRate) / 10, reach = Int(outputRate) / 80
+    let compared = beforeKick + Int(outputRate) / 10, lead = Int(outputRate) * 8 / 100, reach = Int(outputRate) / 25
 
     // First against a typical strike, then against the drum that came of that, which holds nothing else.
     var reference = piece(from: starts[starts.count / 2], count: compared)
@@ -61,6 +68,10 @@ func removingKicks(_ samples: [Float], at times: [Double]) -> Undrummed {
             let likeness = vDSP.correlate(around, withKernel: reference)
             starts[number] += Int(vDSP.indexOfMaximum(likeness).0) - reach
         }
+        // A strike that takes long to fall is noticed late: go back to where it begins.
+        let early = beginning(of: middle(of: starts.map { piece(from: $0 - lead, count: lead + compared) }), before: lead + beforeKick)
+        for number in starts.indices { starts[number] -= early }
+        reference = middle(of: starts.map { piece(from: $0, count: compared) })
         // How loud each strike is against it: the middle ratio where it is loudest, which what else is
         // sounding pushes up as often as down.
         let loud = 0.3 * vDSP.maximumMagnitude(reference)
@@ -95,7 +106,7 @@ func removingKicks(_ samples: [Float], at times: [Double]) -> Undrummed {
     if found.distorted {
         // The overtones of the start of a distorted drum go on above the ceiling. They are gone when the sweep is half over.
         let above = vDSP.subtract(samples, low)
-        let count = beforeKick + Int(outputRate) * 60 / 1000
+        let count = min(beforeKick + Int(outputRate * max(0.06, 3 * found.fall)), kickLength)
         let typical = middle(of: zip(starts, gains).map { start, gain in
             (start..<start + count).map { above.indices.contains($0) ? above[$0] / gain : 0 }
         })
