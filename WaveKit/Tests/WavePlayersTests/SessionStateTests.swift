@@ -154,7 +154,7 @@ import WaveTestSupport
         let video = folder.appending(path: "Long.mp4")
         model.exportSize = .preview
         model.togglePlay()
-        model.export(to: video)
+        model.export(to: video, ofSong: model.songNumber)
         #expect(model.player?.isPlaying == false)
         #expect(model.quitNeedsConfirmation)
         try await until { FileManager.default.fileExists(atPath: work.appending(path: "Long.mp4").path) }
@@ -165,6 +165,8 @@ import WaveTestSupport
         model.open(try song("Other"))
         #expect(model.settings.title == "Long")
         #expect(model.notice?.contains("exporting") == true)
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.alreadyExporting)
 
         await model.stopExportAndWait()
         #expect(!FileManager.default.fileExists(atPath: work.path))
@@ -184,15 +186,126 @@ import WaveTestSupport
         await model.loading?.value
         let video = folder.appending(path: "Full disk.mp4")
 
-        model.export(to: video)
+        model.export(to: video, ofSong: model.songNumber)
         await model.exporting?.value
         #expect(model.state == .ready)
         guard case .failed(let message) = model.exportOutcome else { return #expect(Bool(false)) }
         #expect(message.contains("not enough room"))
 
-        model.export(to: video)
+        model.export(to: video, ofSong: model.songNumber)
         await model.exporting?.value
         #expect(model.exportOutcome == .finished(video))
+
+        // Asking again starts afresh.
+        #expect(model.askToExport())
+        #expect(model.exportOutcome == nil)
+    }
+
+    @Test func noVideoIsMadeOfASongThatHasTakenAnothersPlace() async throws {
+        let exports = Flag()
+        let model = model(export: { _, _, _, _, _, _ in exports.set() })
+        model.open(try song("Chosen"))
+        await model.loading?.value
+        let video = folder.appending(path: "Chosen.mp4")
+
+        // The save panel is up for this song when another is opened from the Finder.
+        let asked = model.songNumber
+        model.open(try song("Arrived"))
+        model.export(to: video, ofSong: asked)
+        #expect(model.notice == AppModel.songChanged)
+
+        await model.loading?.value
+        model.dismissNotice()
+        model.export(to: video, ofSong: asked)
+        #expect(model.notice == AppModel.songChanged)
+        #expect(model.state == .ready)
+        #expect(model.exporting == nil)
+        #expect(!exports.isSet)
+    }
+
+    @Test func askingToExportWithNoSongSaysSo() async throws {
+        let model = model()
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.noSongToExport)
+
+        model.open(try song("Coming"))
+        #expect(!model.askToExport())
+        #expect(model.notice == AppModel.stillListening)
+
+        // It is ready now, so that no longer needs saying.
+        await model.loading?.value
+        #expect(model.notice == nil)
+        #expect(model.askToExport())
+    }
+
+    @Test func saysPerCent() {
+        #expect(AppModel.perCent(0) == "0 per cent")
+        #expect(AppModel.perCent(0.55) == "55 per cent")
+        // A volume is kept less exactly than it is shown.
+        #expect(AppModel.perCent(Double(Float(0.7))) == "70 per cent")
+        #expect(AppModel.perCent(1) == "100 per cent")
+    }
+
+    @Test func aRecentSongStaysWhenItCannotBeReadForNow() async throws {
+        let model = model()
+        let url = try song("On a drive")
+        model.open(url)
+        await model.loading?.value
+
+        // As when the disk it is on has been taken away.
+        let away = folder.appending(path: "away.wav")
+        try FileManager.default.moveItem(at: url, to: away)
+        model.open(url)
+        await model.loading?.value
+
+        #expect(model.state == .failed(message: AppModel.message(for: SongError.unreadable)))
+        #expect(model.recentSongs.map(\.lastPathComponent) == ["On a drive.wav"])
+        #expect(self.model().recentSongs.map(\.lastPathComponent) == ["On a drive.wav"])
+    }
+
+    @Test func recentSongsAreFewAndNotRepeated() async throws {
+        let model = model()
+        for number in 1...12 {
+            model.open(try song("Song \(number)"))
+            await model.loading?.value
+        }
+        let newestFirst = (3...12).reversed().map { "Song \($0).wav" }
+        #expect(model.recentSongs.map(\.lastPathComponent) == newestFirst)
+
+        model.open(try song("Song 5"))
+        await model.loading?.value
+        let moved = ["Song 5.wav"] + newestFirst.filter { $0 != "Song 5.wav" }
+        #expect(model.recentSongs.map(\.lastPathComponent) == moved)
+        #expect(self.model().recentSongs.map(\.lastPathComponent) == moved)
+
+        model.clearRecentSongs()
+        #expect(self.model().recentSongs.isEmpty)
+    }
+
+    @Test(arguments: [(-5.0, 0.1, 0.3, 0.0, 0.0), (50.0, 1.0, 4.0, 1.0, 1.0)])
+    func rememberedValuesAreKeptInRange(
+        stored: Double, strength: Double, linger: Double, detail: Double, volume: Double
+    ) {
+        for key in ["artistStrength", "linger", "noteDetail", "volume"] {
+            defaults.set(stored, forKey: key)
+        }
+        let model = model()
+        #expect(model.settings.artistStrength == strength)
+        #expect(model.settings.linger == linger)
+        #expect(model.settings.noteDetail == detail)
+        #expect(model.volume == Float(volume))
+    }
+
+    @Test func noteDetailChangesThePicture() async throws {
+        let model = model()
+        model.open(try song("Detailed"))
+        await model.loading?.value
+        let first = model.directorNumber
+
+        model.settings.noteDetail = 0.9
+        await model.rebuilding?.value
+        #expect(model.directorNumber == first + 1)
+        #expect(model.director != nil)
     }
 
     /// A slider being dragged must not work out the picture again for every step of it.

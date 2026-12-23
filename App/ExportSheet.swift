@@ -33,7 +33,6 @@ struct ExportSheet: View {
             // Otherwise the sheet would stop the app from quitting, and so from asking about the export.
             $0.preventsApplicationTerminationWhenModal = false
         })
-        .onDisappear { model.dismissNotice() }
     }
 
     @ViewBuilder private var choice: some View {
@@ -59,7 +58,7 @@ struct ExportSheet: View {
         let percent = Int(done * 100)
         ProgressView(value: done)
             .accessibilityLabel("Export progress")
-            .accessibilityValue("\(percent) per cent. \(model.timeLeft ?? "")")
+            .accessibilityValue("\(AppModel.perCent(Double(percent) / 100)). \(model.timeLeft ?? "")")
         Text("\(percent)%. \(model.timeLeft ?? "Working out the time left")")
             .monospacedDigit()
             .foregroundStyle(.secondary)
@@ -106,6 +105,8 @@ struct ExportSheet: View {
 
     private func chooseFile() {
         guard let window = NSApp.keyWindow, let song = model.song else { return }
+        // The name offered is this song's, so the video must be too, whatever is opened meanwhile.
+        let number = model.songNumber
         let title = model.settings.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
@@ -113,7 +114,7 @@ struct ExportSheet: View {
             for: title.isEmpty ? song.url.deletingPathExtension().lastPathComponent : title)
         panel.prompt = "Export"
         panel.beginSheetModal(for: window) { response in
-            if response == .OK, let url = panel.url { model.export(to: url) }
+            if response == .OK, let url = panel.url { model.export(to: url, ofSong: number) }
         }
     }
 }

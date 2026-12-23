@@ -53,7 +53,8 @@ struct ContentView: View {
             model.open(url)
             return true
         }
-        .sheet(isPresented: $window.showsExport) { ExportSheet(model: model) }
+        // What the sheet had to say goes with it.
+        .sheet(isPresented: $window.showsExport, onDismiss: model.dismissNotice) { ExportSheet(model: model) }
         .background(WindowReader { window.watch($0, model: model) })
     }
 
@@ -85,7 +86,7 @@ struct ContentView: View {
                 ProgressView(value: done)
                     .frame(width: 260)
                     .accessibilityLabel("Analysing the song")
-                    .accessibilityValue("\(Int(done * 100)) per cent")
+                    .accessibilityValue(AppModel.perCent(done))
             }
         case .failed(let message):
             panel {

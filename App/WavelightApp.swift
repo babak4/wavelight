@@ -90,9 +90,7 @@ private struct FileItems: View {
         Divider()
         // Never disabled: a disabled item is only looked at again once its menu is opened, which would leave
         // the shortcut dead after a song had been opened.
-        Button("Export video…") {
-            if model.state == .ready { window.startExport(of: model) }
-        }
+        Button("Export video…") { window.startExport(of: model) }
         .keyboardShortcut("e")
     }
 }

@@ -21,16 +21,16 @@ struct SettingsPanel: View {
                             .accessibilityLabel("Artist name")
                     }
                     field("Font") { fontPicker }
-                    slider("Artist name strength", $model.settings.artistStrength,
+                    slider("Name strength", $model.settings.artistStrength,
                            in: AppModel.artistStrengthRange, step: 0.05,
                            shown: model.settings.artistStrength.formatted(.percent.precision(.fractionLength(0))),
-                           spoken: "\(Int((model.settings.artistStrength * 100).rounded())) per cent")
-                    slider("How long shapes linger", $model.settings.linger,
+                           spoken: AppModel.perCent(model.settings.artistStrength))
+                    slider("Ink lingers", $model.settings.linger,
                            in: AppModel.lingerRange, step: 0.1,
                            shown: "\(seconds) s", spoken: "\(seconds) seconds")
                     slider("Note detail", $model.settings.noteDetail, in: 0...1, step: 0.05,
                            shown: model.settings.noteDetail.formatted(.percent.precision(.fractionLength(0))),
-                           spoken: "\(Int((model.settings.noteDetail * 100).rounded())) per cent")
+                           spoken: AppModel.perCent(model.settings.noteDetail))
                         .help("Low shows only clear notes; high shows more")
                 }
                 .textFieldStyle(.roundedBorder)
@@ -42,7 +42,7 @@ struct SettingsPanel: View {
             Button {
                 window.startExport(of: model)
             } label: {
-                Text("Export video…").frame(maxWidth: .infinity)
+                Text("Export").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.action)

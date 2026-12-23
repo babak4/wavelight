@@ -86,8 +86,9 @@ public enum ExportOutcome: Equatable, Sendable {
     @ObservationIgnored private(set) var loading: Task<Void, Never>?
     @ObservationIgnored private(set) var rebuilding: Task<Void, Never>?
     @ObservationIgnored private(set) var exporting: Task<Void, Never>?
-    /// Tell the progress of one song or export from that of the one before.
-    @ObservationIgnored private var songNumber = 0
+    /// Goes up with each song opened, so that what was asked about one is not done to another.
+    @ObservationIgnored public private(set) var songNumber = 0
+    /// Tells the progress of one export from that of the one before.
     @ObservationIgnored private var exportNumber = 0
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -131,12 +132,12 @@ public enum ExportOutcome: Equatable, Sendable {
     /// Opens a song in place of the one before, unless a video is being made.
     public func open(_ url: URL) {
         if case .exporting = state {
-            notice = "Wavelight is exporting a video. Open the song again when it has finished, or cancel the export."
+            notice = Self.openWhileExporting
             return
         }
         let type = UTType(filenameExtension: url.pathExtension)
         guard url.isFileURL, let type, Self.songTypes.contains(where: type.conforms) else {
-            notice = "Wavelight cannot open “\(url.lastPathComponent)”. It opens MP3, WAV, AIFF and M4A files."
+            notice = Self.cannotOpen(url)
             return
         }
 
@@ -159,9 +160,8 @@ public enum ExportOutcome: Equatable, Sendable {
                 remember(recent: url)
             } catch {
                 guard number == songNumber else { return }
+                // It stays among the recent songs, as its disk may only be away for now.
                 log.error("Opening failed: \(error)")
-                recentSongs.removeAll { $0.path == url.path }
-                defaults.set(recentSongs.map(\.path), forKey: "recentSongs")
                 state = .failed(message: Self.message(for: error))
             }
         }
@@ -186,6 +186,7 @@ public enum ExportOutcome: Equatable, Sendable {
         (self.song, self.score, self.player, self.director) = (song, score, player, director)
         directorNumber += 1
         state = .ready
+        if notice == Self.stillListening { notice = nil }
     }
 
     private func remember(recent url: URL) {
@@ -213,7 +214,7 @@ public enum ExportOutcome: Equatable, Sendable {
 
     /// Told by whatever draws the live picture.
     public func pictureFailed(_ failed: Bool) {
-        let problem = failed ? "The picture could not be drawn properly. Closing other apps may help." : nil
+        let problem = failed ? Self.pictureTrouble : nil
         if pictureProblem != problem { pictureProblem = problem }
     }
 
@@ -241,8 +242,26 @@ public enum ExportOutcome: Equatable, Sendable {
 
     // MARK: - Export
 
-    /// Makes a video of the song, with playing paused meanwhile.
-    public func export(to destination: URL) {
+    /// Whether there is a video to be asked for. If there is, how the last one ended is forgotten; if not, says why.
+    public func askToExport() -> Bool {
+        switch state {
+        case .ready:
+            (notice, exportOutcome) = (nil, nil)
+            return true
+        case .empty, .failed: notice = Self.noSongToExport
+        case .analysing: notice = Self.stillListening
+        case .exporting: notice = Self.alreadyExporting
+        }
+        return false
+    }
+
+    /// Makes a video of the song, with playing paused meanwhile. `number` is the `songNumber` there was when the
+    /// user began to choose where to save: if another song has been opened since, nothing is written.
+    public func export(to destination: URL, ofSong number: Int) {
+        guard number == songNumber else {
+            notice = Self.songChanged
+            return
+        }
         guard state == .ready, let song, let score else { return }
         player?.pause()
         exportNumber += 1
@@ -289,55 +308,6 @@ public enum ExportOutcome: Equatable, Sendable {
         guard number == exportNumber, case .exporting(let before) = state, done > before else { return }
         state = .exporting(done)
         timeLeft = Self.timeLeft(after: (ContinuousClock.now - started) / .seconds(1), at: done)
-    }
-
-    // MARK: - Words
-
-    /// What happened and what to do about it, for the user to read.
-    public static func message(for error: any Error) -> String {
-        switch error {
-        case SongError.unreadable:
-            "This file could not be read. It may be damaged or missing, so try another copy of the song. "
-                + "Wavelight opens MP3, WAV, AIFF and M4A files."
-        case SongError.protected:
-            "This song is copy-protected, so Wavelight cannot read it. Open a copy without protection."
-        case SongError.silent:
-            "This song is silent, so there is nothing to show. Check that you chose the right file."
-        case SongError.tooShort:
-            "This song is shorter than one second. Open a longer one."
-        case ExportError.notEnoughSpace(let needed):
-            "There is not enough room on the disk for the video, which needs about "
-                + "\(ByteCountFormatter.string(fromByteCount: needed, countStyle: .file)). "
-                + "Free some space, or save it to another disk."
-        case ExportError.failed(let reason):
-            "\(reason) Try exporting again, or save the video somewhere else."
-        default:
-            "Something went wrong with this song. Try opening it again."
-        }
-    }
-
-    /// The name to suggest for the video of a song.
-    public static func videoName(for title: String) -> String {
-        let kept = title.unicodeScalars.map { scalar in
-            scalar == "/" || scalar == ":" || scalar.properties.generalCategory == .control ? " " : String(scalar)
-        }.joined()
-        // A leading dot would hide the file.
-        var name = String(kept.trimmingCharacters(in: .whitespaces).drop { $0 == "." || $0 == " " })
-        // Names may have 255 bytes, and the system wants some of those while saving.
-        while name.utf8.count > 200 { name.removeLast() }
-        return (name.isEmpty ? "Untitled" : name) + ".mp4"
-    }
-
-    /// Nil until there is enough to go on.
-    static func timeLeft(after elapsed: Double, at done: Double) -> String? {
-        guard elapsed >= 2, done > 0 else { return nil }
-        let seconds = elapsed * (1 - done) / done
-        if seconds < 10 { return "A few seconds left" }
-        if seconds < 55 { return "About \(Int((seconds / 5).rounded()) * 5) seconds left" }
-        let minutes = Int((seconds / 60).rounded())
-        func count(_ number: Int, _ unit: String) -> String { "\(number) \(unit)\(number == 1 ? "" : "s")" }
-        if minutes < 60 { return "About \(count(minutes, "minute")) left" }
-        return "About \(count(minutes / 60, "hour")) \(count(minutes % 60, "minute")) left"
     }
 
     // MARK: - The slow parts

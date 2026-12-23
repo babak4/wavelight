@@ -15,11 +15,11 @@ import WavePlayers
     @ObservationIgnored private var hiding: Task<Void, Never>?
     @ObservationIgnored private var voiceOver: NSKeyValueObservation?
 
-    /// Opens the export sheet at its first step. How the last export ended is forgotten here, not when the sheet
-    /// closes, as a quit request closes it for a moment and the news must still be there afterwards.
+    /// Opens the export sheet at its first step, if there is a song. How the last export ended is forgotten here,
+    /// not when the sheet closes, as a quit request closes it for a moment and the news must still be there
+    /// afterwards.
     func startExport(of model: AppModel) {
-        model.dismissExportOutcome()
-        showsExport = true
+        if model.askToExport() { showsExport = true }
     }
 
     func watch(_ window: NSWindow, model: AppModel) {

@@ -17,7 +17,7 @@ struct ControlsBar: View {
             }
             .labelsHidden()
             .frame(width: 90)
-            .accessibilityValue("\(Int((model.volume * 100).rounded())) per cent")
+            .accessibilityValue(AppModel.perCent(Double(model.volume)))
             .help("Volume (exported videos keep the song’s own level)")
             Button(
                 window.isFullScreen ? "Leave full screen" : "Full screen",
