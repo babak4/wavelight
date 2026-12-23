@@ -21,9 +21,9 @@ public final class SceneRenderer {
     /// steps before are done.
     public let commandQueue: MTLCommandQueue
 
-    /// The first thing to go wrong on the GPU, or in giving it work, since the last `prepare`. The pictures from
-    /// then on cannot be trusted. That includes drawing the title and artist name: one that fails is left out,
-    /// and tried again at the next `updateText` or `prepare`.
+    /// The first thing to go wrong on the GPU, or in giving it work, since the ink last started afresh, by
+    /// `prepare` or `move`. The pictures from then on cannot be trusted. That includes drawing the title and
+    /// artist name: one that fails is left out, and tried again at the next `updateText` or `prepare`.
     ///
     /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
     /// completed, this covers that picture and every step before it.
@@ -85,6 +85,19 @@ public final class SceneRenderer {
         updateText(settings: settings)
     }
 
+    /// Goes to any frame of the song last prepared, for showing it live. Call it for every picture shown, with the
+    /// frame being heard: nothing happens if that is still the same one.
+    ///
+    /// Going forward runs every step in between. Going back, or so far on that the ink there now will have faded,
+    /// is the same as `prepare`, which then has less to do.
+    public func move(to frame: Int) {
+        if frame < self.frame || frame - self.frame > leadIn {
+            restart(at: frame)
+        } else {
+            advance(to: frame)
+        }
+    }
+
     /// Takes up the title, artist name, font and artist strength from the next picture drawn, leaving the ink as
     /// it is. Other settings need `prepare`.
     public func updateText(settings: SceneSettings) {
@@ -109,6 +122,13 @@ public final class SceneRenderer {
         director = nil
         self.states = states
         self.linger = linger
+        restart(at: frame)
+    }
+
+    /// The steps after which older ink has faded.
+    private var leadIn: Int { Int((max(2 * linger, 2) * Double(framesPerSecond)).rounded(.up)) }
+
+    private func restart(at frame: Int) {
         simulation.reset()
         // What fails among the work for the last picture has nothing to do with the next.
         for buffer in buffersInFlight { buffer.waitUntilCompleted() }
@@ -116,9 +136,8 @@ public final class SceneRenderer {
         failures = FailureLog()
 
         let frame = max(frame, 0)
-        let lead = Int((max(2 * linger, 2) * Double(framesPerSecond)).rounded(.up))
         // The frame before the first to be run.
-        self.frame = max(frame - lead, 0) - 1
+        self.frame = max(frame - leadIn, 0) - 1
         advance(to: frame)
     }
 

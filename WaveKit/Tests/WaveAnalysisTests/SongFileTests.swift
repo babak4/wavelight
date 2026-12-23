@@ -189,8 +189,8 @@ private func littleEndian(_ value: Int) -> Data {
     await #expect(throws: SongError.tooShort) { try await SongFile(url: short) }
 }
 
-private func stereo(_ url: URL) throws -> (left: [Float], right: [Float]) {
-    let reader = try SongReader(url: url, channels: 2)
+private func stereo(_ url: URL, from start: Double = 0) throws -> (left: [Float], right: [Float]) {
+    let reader = try SongReader(url: url, channels: 2, from: start)
     var samples: [Float] = []
     while let next = try reader.next() { samples += next }
     return (stride(from: 0, to: samples.count, by: 2).map { samples[$0] },
@@ -205,6 +205,29 @@ private func stereo(_ url: URL) throws -> (left: [Float], right: [Float]) {
     #expect(left.count == mono.count)
     #expect(right == left)
     #expect(zip(left, mono).allSatisfy { abs($0 - $1) < 0.001 })
+}
+
+/// Live playback starts reading part of the way through, export at the beginning.
+@Test(arguments: [44_100.0, 48_000], [0.0, 0.4, 1.0]) func readsFromAnywhere(rate: Double, start: Double) async throws {
+    let folder = try Folder()
+    var settings = pcm16
+    settings[AVSampleRateKey] = rate
+    try expectSameSound(folder.write("song.wav", settings: settings), from: start)
+}
+
+@Test(arguments: [0.1, 0.4, 0.7]) func readsAnMP3FromAnywhere(start: Double) throws {
+    let url = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    try expectSameSound(url, from: start)
+}
+
+private func expectSameSound(_ url: URL, from start: Double) throws {
+    let whole = try stereo(url).left, part = try stereo(url, from: start).left
+    let skipped = Int((start * 48_000).rounded())
+    #expect(abs(whole.count - skipped - part.count) <= 2)
+    // Resampling takes there to be silence before the start, which shows in the first millisecond.
+    let worst = zip(whole[skipped...], part).map { abs($0 - $1) }.enumerated().dropFirst(48)
+        .max { $0.element < $1.element }
+    #expect(try #require(worst).element < 0.001, "\(String(describing: worst))")
 }
 
 @Test func stereoKeepsTheChannelsApart() async throws {

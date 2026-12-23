@@ -271,8 +271,8 @@ import WaveTestSupport
 /// Where the sky meets the water, from the bottom of the picture. Scene.metal has the same number.
 private let horizon = 0.6
 
-/// A folder holding a song, for one export. It is removed along with the bench.
-private final class Bench: Sendable {
+/// A folder holding a song, for one test. It is removed along with the bench.
+final class Bench: Sendable {
     let folder, out: URL
     let song: SongFile
 
@@ -292,7 +292,7 @@ private final class Bench: Sendable {
 }
 
 /// Notes, bass drums, other hits and a pad.
-private func busyScore(duration: Double) -> Score {
+func busyScore(duration: Double) -> Score {
     Score(
         duration: duration,
         notes: stride(from: 0, to: duration - 0.2, by: 0.17).enumerated().map { index, time in

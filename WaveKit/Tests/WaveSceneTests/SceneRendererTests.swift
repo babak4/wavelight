@@ -66,6 +66,46 @@ import WaveCore
         #expect(hurried.picture() == smooth.picture())
     }
 
+    /// As a display does, which may be fast or slow, or stop for a while, and as a user does.
+    @Test func movesByTheShortestWay() throws {
+        let stage = try Stage()
+        var asked: [Int] = []
+        stage.renderer.prepare(linger: 1.5, at: 0) { frame in
+            asked.append(frame)
+            return FrameState()
+        }
+        func steps(to frame: Int) -> [Int] {
+            asked = []
+            stage.renderer.move(to: frame)
+            return asked
+        }
+        #expect(steps(to: 1) == [1])
+        // A 120 Hz display asks for each frame twice.
+        #expect(steps(to: 1) == [])
+        #expect(steps(to: 31) == Array(2...31))
+        // Up to the lead-in of twice the linger, every step.
+        #expect(steps(to: 211) == Array(32...211))
+        // Beyond that, and back, only the lead-in.
+        #expect(steps(to: 10_000) == Array(9_820...10_000))
+        #expect(steps(to: 9_999) == Array(9_819...9_999))
+        #expect(steps(to: 0) == [0])
+    }
+
+    /// Moving far keeps the song, and its text.
+    @Test func movingBackMatchesScrubbing() throws {
+        let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name")
+        let director = SceneDirector(score: busySong, settings: settings)
+        let moved = try Stage(), scrubbed = try Stage()
+        moved.renderer.prepare(director, settings: settings, at: 500)
+        moved.renderer.move(to: 300)
+        scrubbed.renderer.prepare(director, settings: settings, at: 300)
+        #expect(moved.picture() == scrubbed.picture())
+
+        // The text can still change.
+        moved.renderer.updateText(settings: SceneSettings())
+        #expect(moved.picture() != scrubbed.picture())
+    }
+
     @Test func reportsStepsThatFail() throws {
         let stage = try Stage()
         stage.play(busySong, to: 60)

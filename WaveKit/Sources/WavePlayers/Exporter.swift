@@ -166,7 +166,7 @@ private struct ProgressMeter {
 // MARK: - Pictures
 
 /// A picture on its way from the graphics processor to the encoder.
-private struct Picture {
+struct Picture {
     let frame: Int
     let pixels: CVPixelBuffer
     /// Kept until the commands are done, as Core Video may otherwise reuse the memory.
@@ -177,7 +177,7 @@ private struct Picture {
 }
 
 /// Draws straight into memory that the encoder reads, which is used again once it has done so.
-private struct PictureMaker {
+struct PictureMaker {
     let renderer: SceneRenderer
     private let size: VideoSize
     private let pool: CVPixelBufferPool

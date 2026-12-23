@@ -123,13 +123,16 @@ private struct ChunkReader {
 
     var sampleRate: Double { file.processingFormat.sampleRate }
 
-    init(url: URL) throws {
+    /// Starts at the frame nearest to a song time.
+    init(url: URL, from start: Double = 0) throws {
         do { file = try AVAudioFile(forReading: url) } catch { throw SongError.unreadable }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_768)
         else { throw SongError.unreadable }
         self.buffer = buffer
         let padding = leftoverPadding(of: url)
-        file.framePosition = min(AVAudioFramePosition(padding.lead), file.length)
+        let first = AVAudioFramePosition(padding.lead)
+            + AVAudioFramePosition((start * file.processingFormat.sampleRate).rounded())
+        file.framePosition = min(first, file.length)
         end = file.length - AVAudioFramePosition(padding.tail)
     }
 
@@ -150,8 +153,8 @@ private extension AVAudioPCMBuffer {
     }
 }
 
-/// A song's sound at 48 kHz. Analysis and export both read it through this, so that both count time from the
-/// same moment. Used by one task at a time.
+/// A song's sound at 48 kHz. Analysis, export and live playback all read it through this, so that all count time
+/// from the same moment. Used by one task at a time.
 public final class SongReader: @unchecked Sendable {
     private var reader: ChunkReader
     private let converter: AVAudioConverter
@@ -159,9 +162,10 @@ public final class SongReader: @unchecked Sendable {
     private var readError: Error?
 
     /// One channel is the average of all the file's. Two are its first two, or its only one twice.
-    public init(url: URL, channels: Int) throws {
+    /// - Parameter start: The song time of the first sample, in seconds from 0.
+    public init(url: URL, channels: Int, from start: Double = 0) throws {
         precondition(channels == 1 || channels == 2, "a song is read as one channel or two")
-        reader = try ChunkReader(url: url)
+        reader = try ChunkReader(url: url, from: start)
         let count = AVAudioChannelCount(channels)
         guard let source = AVAudioFormat(standardFormatWithSampleRate: reader.sampleRate, channels: count),
               let target = AVAudioFormat(standardFormatWithSampleRate: outputRate, channels: count),
