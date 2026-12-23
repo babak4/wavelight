@@ -1,5 +1,5 @@
 APP = build/Build/Products/Release/Wavelight.app
-# Where `make install` puts the app: make install APPLICATIONS="$$HOME/Applications"
+# Where `make install` puts the app: make install APPLICATIONS="$HOME/Applications"
 APPLICATIONS = /Applications
 
 .PHONY: build run install icon test
