@@ -26,11 +26,11 @@ import simd
     }
 
     @Test func crowdedOutNotesLeaveNoGap() {
-        // 40 is always the weakest in a second that is already full.
+        // 40 is always the weakest in a second that is already full, yet often enough not to be rare.
         let notes = (0..<20).flatMap { second -> [NoteEvent] in
             let start = Double(second)
             let full = (0..<12).map { note(start + Double($0) / 13, pitch: $0 % 2 == 0 ? 60 : 70) }
-            return full + [note(start + 0.95, pitch: 40, strength: 0.1)]
+            return full + [0.95, 0.96].map { note(start + $0, pitch: 40, strength: 0.1) }
         }
         let shown = drops(SceneDirector(score: Score(duration: 21, notes: notes), settings: SceneSettings()))
         #expect(shown.map(\.x).min()! < 0.25)
