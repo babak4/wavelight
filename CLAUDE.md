@@ -4,6 +4,8 @@ Wavelight: a native Mac app (Swift, Metal, AVFoundation; macOS 15+, arm64 only) 
 "Night sea" picture moving with it, and exports it as video. It is for its owner alone: unsandboxed, ad-hoc signed.
 
 - Spec: `docs/superpowers/specs/2026-12-22-wavelight-design.md`
+- Later spec: `docs/superpowers/specs/2026-12-23-live-waveform-and-note-columns-design.md`. It changes sections 5, 7 and
+  10; where they disagree, it wins, over the mockup too.
 - Approved mockup: `docs/superpowers/specs/reference/night-sea-mockup.html` (very long base64 lines near the top; skip
   lines over 5000 characters when reading it)
 - Measurements: `docs/measurements.md`
@@ -31,7 +33,7 @@ scripts/measure-live.sh <temporary folder>   # late frames in the real app, 5 mi
 | Where | What | Rule |
 |---|---|---|
 | `WaveKit/Sources/WaveCore` | score, settings, `SceneDirector` (what each frame shows), title timing, lightning limit | imports Foundation only |
-| `WaveKit/Sources/WaveAnalysis` | `SongFile`/`SongReader` (decoding), `SongAnalyser`, hit, drum, note and pad finding | never imports Metal |
+| `WaveKit/Sources/WaveAnalysis` | `SongFile`/`SongReader` (decoding), `SongAnalyser`, hit, drum and note finding | never imports Metal |
 | `WaveKit/Sources/WaveScene` | ink simulation, `SceneRenderer`, lettering, shaders, fonts | never imports AVFoundation |
 | `WaveKit/Sources/WavePlayers` | `LivePlayer`, `EngineOutput`, `Exporter`, `VideoWriter`, `AppModel` (the app's rules) | no SwiftUI |
 | `WaveKit/Sources/WaveTestSupport` | generated songs with known notes and hits | for tests |
@@ -50,13 +52,14 @@ Structures shared with shaders are declared on both sides; change both.
 
 ## Rules that matter
 
-- Where the spec and the mockup disagree about **appearance, the mockup wins**.
+- Where the first spec and the mockup disagree about **appearance, the mockup wins**. Later specs win over both.
 - **Everything is deterministic from the frame number.** Frame *n* is song time *n*/60; the simulation steps at exactly
   1/60 s. All randomness comes from `SeededRandom`. No system random or wall-clock time in WaveCore or WaveScene.
   Live and export must give the same pixels.
 - **One clock:** live, the audio output is the clock and the picture follows it. Never time the picture by itself.
 - If playback falls behind, skip drawing, never simulation steps.
-- **Never load a whole song's audio** into memory. Read it in blocks or chunks.
+- **Never load a whole song's audio** into memory. Read it in blocks or chunks. The one exception is `Score.waveform`,
+  a 6 kHz mono copy of about 43 MB an hour.
 - **Lightning flashes at most 3 times in any second** (`LightningLimiter`).
 - **Tests must stay silent:** an in-memory engine, or volume 0. Tests and tools write only to temporary folders.
 - No network access, no accounts. No compiler warnings. British English in all text the user sees.
