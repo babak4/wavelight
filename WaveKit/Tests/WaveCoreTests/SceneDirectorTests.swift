@@ -1,0 +1,275 @@
+import Testing
+import WaveCore
+import simd
+
+@Suite struct SceneDirectorTests {
+    @Test func pitchSetsPlaceAndColour() {
+        let low = drops(SceneDirector(score: Score(duration: 40, notes: (1...30).map { note(Double($0), pitch: 34) }),
+                                      settings: SceneSettings()))
+        let high = drops(SceneDirector(score: Score(duration: 40, notes: (1...30).map { note(Double($0), pitch: 92) }),
+                                       settings: SceneSettings()))
+
+        #expect(low.count == 30 && high.count == 30)
+        #expect(low.allSatisfy { $0.isInk && $0.x < 0.15 })
+        #expect(low.allSatisfy { $0.colour.x > $0.colour.y && $0.colour.x > $0.colour.z })
+        #expect(high.allSatisfy { $0.isInk && $0.x > 0.85 })
+        #expect(high.allSatisfy { $0.colour.x < $0.colour.y && $0.colour.x < $0.colour.z })
+    }
+
+    @Test func limitsCrowding() {
+        // Strengths in a scrambled order, so that the strongest are not simply the first or the last.
+        let notes = (0..<40).map { note(10 + Double($0) / 41, strength: 0.2 + Float($0 * 17 % 40) / 50) }
+        let strongest = notes.sorted { $0.strength > $1.strength }.prefix(12).sorted { $0.time < $1.time }
+
+        let kept = drops(SceneDirector(score: Score(duration: 20, notes: notes), settings: SceneSettings()))
+        let alone = drops(SceneDirector(score: Score(duration: 20, notes: strongest), settings: SceneSettings()))
+
+        #expect(kept.count == 12)
+        #expect(kept.map(\.amount) == alone.map(\.amount))
+    }
+
+    @Test func limitsEverySlidingSecond() {
+        var random = SeededRandom(seed: 1)
+        let notes = (0..<600).map { note(Double($0) / 40, strength: Float(random.next())) }
+
+        let director = SceneDirector(score: Score(duration: 15, notes: notes), settings: SceneSettings())
+        let counts = states(director).map(\.drops.count)
+
+        for start in 0..<(counts.count - 60) {
+            #expect(counts[start..<(start + 60)].reduce(0, +) <= 12)
+        }
+        // A note is only left out where some second around it is already full.
+        let asked = notes.reduce(into: [Int](repeating: 0, count: counts.count)) {
+            $0[Int(($1.time * 60).rounded())] += 1
+        }
+        for frame in counts.indices where counts[frame] < asked[frame] {
+            let starts = max(frame - 59, 0)...min(frame, counts.count - 60)
+            #expect(starts.contains { counts[$0..<($0 + 60)].reduce(0, +) == 12 })
+        }
+        #expect(counts.reduce(0, +) > 100)
+    }
+
+    @Test func hidesUnclearNotes() {
+        let score = Score(duration: 10, notes: [note(1, clarity: 0.4), note(2, clarity: 0.6), note(3, clarity: 0.9)])
+
+        let usual = drops(SceneDirector(score: score, settings: SceneSettings(noteDetail: 0.5)))
+        let clearest = drops(SceneDirector(score: score, settings: SceneSettings(noteDetail: 0.2)))
+        let all = drops(SceneDirector(score: score, settings: SceneSettings(noteDetail: 1)))
+
+        #expect(usual.count == 2 && clearest.count == 1 && all.count == 3)
+        // Showing more notes leaves the others where they were.
+        #expect(Array(all.suffix(2)) == usual)
+        #expect(all.last == clearest.first)
+    }
+
+    @Test func otherHitsOnlyRipple() {
+        let hits = (0..<40).map { HitEvent(time: 5 + Double($0) / 41, strength: 1) }
+        let notes = (0..<40).map { note(5 + Double($0) / 41) }
+
+        let director = SceneDirector(score: Score(duration: 10, notes: notes, hits: hits), settings: SceneSettings())
+        let ripples = drops(director).filter { !$0.isInk }
+        let ink = drops(director).filter(\.isInk)
+
+        #expect(ripples.count == 12 && ink.count == 12)
+        #expect(ripples.map(\.radius).max()! < ink.map(\.radius).min()!)
+        #expect(ripples.map(\.amount).max()! < ink.map(\.amount).min()!)
+        #expect(Set(ripples.map(\.x)).count == 12)
+        #expect(states(director).allSatisfy { $0.lightning == 0 })
+    }
+
+    @Test func spreadsDropsNearAndFar() {
+        let notes = (1...100).map { note(Double($0)) }
+        let distances = drops(SceneDirector(score: Score(duration: 110, notes: notes), settings: SceneSettings()))
+            .map(\.distance)
+        let shifted = notes.map { note($0.time + 0.5) }
+        let others = drops(SceneDirector(score: Score(duration: 110, notes: shifted), settings: SceneSettings()))
+            .map(\.distance)
+
+        #expect(distances.allSatisfy { $0 >= 0.12 && $0 <= 0.86 })
+        #expect(distances.min()! < 0.25 && distances.max()! > 0.75)
+        #expect(distances != others)
+    }
+
+    @Test(arguments: [2, 4, 8, 16])
+    func lightningIsSafe(perSecond: Int) {
+        let kicks = (0..<(10 * perSecond)).map { HitEvent(time: 1 + Double($0) / Double(perSecond), strength: 1) }
+
+        let director = SceneDirector(score: Score(duration: 15, kicks: kicks), settings: SceneSettings())
+        let light = states(director).map(\.lightning)
+        let peaks = flashPeaks(light)
+
+        expectAtMostThreeASecond(peaks)
+        #expect(light.allSatisfy { $0 >= 0 && $0 <= 1 })
+        #expect(light[0..<60].allSatisfy { $0 == 0 })
+        #expect(light[60] > 0.1 && light[61] > 0.7)
+        if perSecond == 2 {
+            // Slow enough for every drum to flash.
+            #expect(peaks.count == 20)
+        } else {
+            // One flash, then a steady glow for as long as the drums go on.
+            #expect(peaks.count == 1)
+            #expect(light[120..<600].allSatisfy { $0 > 0.3 && $0 < 0.6 })
+        }
+        #expect(light[800] < 0.01)
+    }
+
+    @Test func unevenDrumsAreSafe() {
+        var random = SeededRandom(seed: 3)
+        var time = 0.0
+        var kicks: [HitEvent] = []
+        while time < 100 {
+            time += 0.05 + 0.6 * random.next() * random.next()
+            kicks.append(HitEvent(time: time, strength: Float(random.next())))
+        }
+
+        let director = SceneDirector(score: Score(duration: 100, kicks: kicks), settings: SceneSettings())
+        let peaks = flashPeaks(states(director).map(\.lightning))
+
+        expectAtMostThreeASecond(peaks)
+        #expect(peaks.count > 30)
+    }
+
+    @Test func lightningMovesBetweenFlashes() {
+        let kicks = (1...20).map { HitEvent(time: Double($0), strength: 1) }
+
+        let director = SceneDirector(score: Score(duration: 25, kicks: kicks), settings: SceneSettings())
+        let places = (1...20).map { director.state(frame: $0 * 60).lightningPlace }
+
+        #expect(places.allSatisfy { $0.x >= 0.15 && $0.x <= 0.85 && $0.y >= 0.74 && $0.y <= 0.88 })
+        #expect(Set(places).count == 20)
+        #expect(director.state(frame: 90).lightningPlace == places[0])
+    }
+
+    @Test func titleTimes() {
+        let long = SceneDirector(score: Score(duration: 300), settings: SceneSettings())
+        let short = SceneDirector(score: Score(duration: 50), settings: SceneSettings())
+
+        for (frame, state) in states(long).enumerated() {
+            let time = Double(frame) / 60
+            let crossing = (3...17).contains(time) || (281...295).contains(time)
+            #expect((state.titleProgress >= 0) == crossing, "at \(time) s")
+        }
+        #expect(long.state(frame: 3 * 60).titleProgress == 0)
+        #expect(long.state(frame: 10 * 60).titleProgress == 0.5)
+        #expect(long.state(frame: 17 * 60).titleProgress == 1)
+        #expect(long.state(frame: 281 * 60).titleProgress == 0)
+        #expect(long.state(frame: 295 * 60).titleProgress == 1)
+        #expect(states(short).map(\.titleProgress).filter { $0 == 0 }.count == 1)
+        #expect(states(short).count { $0.titleProgress >= 0 } == 14 * 60 + 1)
+    }
+
+    @Test func artistMakesWay() {
+        let director = SceneDirector(score: Score(duration: 300), settings: SceneSettings(artistStrength: 0.7))
+        let midScreen = states(director).filter { $0.titleProgress > 0.25 && $0.titleProgress < 0.8 }
+
+        #expect(!midScreen.isEmpty)
+        #expect(midScreen.allSatisfy { $0.artistLevel == 0 })
+        #expect(director.state(frame: 60 * 60).artistLevel == 0.7)
+        expectSmooth(states(director).map(\.artistLevel), step: 0.02)
+    }
+
+    @Test func quietScoreIsCalm() {
+        let states = states(SceneDirector(score: Score(duration: 30), settings: SceneSettings()))
+
+        #expect(states.allSatisfy { $0.drops.isEmpty && $0.lightning == 0 })
+        #expect(states.allSatisfy { $0.padLevel == 0 && $0.loudness == 0 && $0.padRatios == SIMD3(1, 1.5, 2) })
+        #expect(states[10 * 60].titleProgress == 0.5)
+        #expect(states[11 * 60].titleProgress > states[10 * 60].titleProgress)
+    }
+
+    @Test func padFollowsTheChord() {
+        // The same chord throughout, but with its notes changing places in order of strength.
+        let pads = (0..<200).map { PadFrame(level: 0.8, pitches: $0 < 100 ? [67, 60, 64] : [64, 67, 60]) }
+        let score = Score(duration: 20, pads: pads, loudness: Array(repeating: 0.6, count: 200))
+
+        let states = states(SceneDirector(score: score, settings: SceneSettings()))
+        let chord = SIMD3<Float>(1, 1.2599, 1.4983)
+
+        for frame in [5 * 60, 10 * 60, 15 * 60] {
+            #expect(simd_distance(states[frame].padRatios, chord) < 0.001)
+            #expect(abs(states[frame].padLevel - 0.8) < 0.001)
+            #expect(abs(states[frame].loudness - 0.6) < 0.001)
+        }
+        // Past the song's end it is silent, though the score's curves hold their last values.
+        #expect(states.last!.padLevel < 0.001 && states.last!.loudness < 0.001)
+        #expect(simd_distance(states.last!.padRatios, chord) < 0.001)
+        expectSmooth(states.map(\.padLevel), step: 0.05)
+        expectSmooth(states.map(\.loudness), step: 0.05)
+        expectSmooth(states.map(\.padRatios.y), step: 0.02)
+        expectSmooth(states.map(\.padRatios.z), step: 0.02)
+    }
+
+    @Test func endsDark() {
+        let director = SceneDirector(score: Score(duration: 30), settings: SceneSettings())
+
+        #expect(director.frameCount == 33 * 60)
+        #expect(director.state(frame: director.frameCount - 1).fade == 0)
+        #expect(director.state(frame: 0).fade == 0)
+        #expect(states(director)[60...(30 * 60)].allSatisfy { $0.fade == 1 })
+        expectSmooth(states(director).map(\.fade), step: 0.03)
+    }
+
+    @Test func sameEveryTime() {
+        let score = Score(
+            duration: 20,
+            notes: (0..<300).map { note(Double($0) / 16, pitch: Double(40 + $0 % 40)) },
+            kicks: (0..<60).map { HitEvent(time: Double($0) / 3, strength: 0.9) },
+            hits: (0..<80).map { HitEvent(time: Double($0) / 4, strength: 0.5) },
+            pads: (0..<200).map { PadFrame(level: Float($0 % 10) / 10, pitches: [48, 52, Double(55 + $0 % 5)]) },
+            loudness: (0..<200).map { Float($0 % 7) / 7 })
+
+        let first = SceneDirector(score: score, settings: SceneSettings())
+        let second = SceneDirector(score: score, settings: SceneSettings())
+
+        let forwards = states(first)
+        let backwards = (0..<second.frameCount).reversed().map { second.state(frame: $0) }
+
+        #expect(forwards == backwards.reversed())
+        #expect(first.state(frame: 500) == forwards[500])
+    }
+
+    private func note(_ time: Double, pitch: Double = 60, strength: Float = 0.8, clarity: Float = 1) -> NoteEvent {
+        NoteEvent(time: time, duration: 0.2, pitch: pitch, strength: strength, clarity: clarity)
+    }
+
+    private func states(_ director: SceneDirector) -> [FrameState] {
+        (0..<director.frameCount).map { director.state(frame: $0) }
+    }
+
+    private func drops(_ director: SceneDirector) -> [Drop] {
+        states(director).flatMap(\.drops)
+    }
+
+    /// The frames at which the flashes peak. A flash is a rise of at least 0.1 and then a fall of as much.
+    private func flashPeaks(_ light: [Float]) -> [Int] {
+        var peaks: [Int] = []
+        var rising = false
+        var low: Float = 0, high: Float = 0
+        var highFrame = 0
+        for (frame, value) in light.enumerated() {
+            if !rising {
+                low = min(low, value)
+                guard value >= low + 0.1 else { continue }
+                rising = true
+                (high, highFrame) = (value, frame)
+            } else if value > high {
+                (high, highFrame) = (value, frame)
+            } else if value <= high - 0.1 {
+                peaks.append(highFrame)
+                rising = false
+                low = value
+            }
+        }
+        return peaks
+    }
+
+    private func expectAtMostThreeASecond(_ peaks: [Int]) {
+        for (first, fourth) in zip(peaks, peaks.dropFirst(3)) {
+            #expect(fourth - first >= 60, "four flashes from frame \(first) to \(fourth)")
+        }
+    }
+
+    private func expectSmooth(_ values: [Float], step: Float) {
+        #expect(zip(values, values.dropFirst()).allSatisfy { abs($1 - $0) <= step })
+    }
+}

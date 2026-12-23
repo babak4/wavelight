@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import WaveAnalysis
+import WaveCore
 
 /// The sizes of video that can be written.
 public enum VideoSize: Sendable {
@@ -47,7 +48,6 @@ public enum VideoSize: Sendable {
     }
 }
 
-private let framesPerSecond = 60
 private let sampleRate = 48_000
 
 /// Writes pictures and a song's sound to an MP4 file, at 60 frames a second. Frame *n* is shown at song
