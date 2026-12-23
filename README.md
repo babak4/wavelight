@@ -11,22 +11,77 @@ Everything happens on your Mac. Nothing is sent anywhere.
 ## What you need
 
 - A Mac with Apple silicon (M1 or later), running macOS 15 or later.
-- To build it: Xcode from the App Store, and XcodeGen (`brew install xcodegen`).
+- Xcode 16 or later, free from the App Store. It is a large download. It has been built and tried with Xcode 27.2.
+- [Homebrew](https://brew.sh), and with it XcodeGen.
 
-## Building and opening it
+## Setting up, once
 
-In Terminal, in this folder:
+1. Install Xcode, then open it once: agree to the licence and let it finish installing what it asks for. You can quit
+   it after that.
+2. Check that Terminal uses that Xcode:
+
+       xcode-select -p
+
+   It should print a path inside `Xcode.app`. If it prints one ending in `CommandLineTools`, run
+   `sudo xcode-select --switch /Applications/Xcode.app`.
+3. Install Homebrew by following [brew.sh](https://brew.sh), including the last steps it prints. Then:
+
+       brew install xcodegen
+
+4. Get the code:
+
+       git clone https://github.com/babak4/wavelight.git
+       cd wavelight
+
+The `make` commands below are all run in Terminal, in that `wavelight` folder.
+
+## Running it
+
+To build the app and open it:
 
     make run
 
-This builds the app and opens it. After that you can open `build/Build/Products/Release/Wavelight.app` from the
-Finder, or drag it into your Applications folder. It is signed only for the Mac that built it, so to use it on
-another Mac, build it there.
+## Installing it
+
+To put Wavelight in your Applications folder:
+
+    make install
+
+Then open it like any other app: from Applications, from Spotlight (⌘Space, then type its name), or from Launchpad
+(called Apps on macOS 26). The installed app does not need the `wavelight` folder to run.
+
+If you cannot write to `/Applications`, install it for yourself only, or name any other folder:
+
+    make install APPLICATIONS="$HOME/Applications"
+
+It is signed only for the Mac that built it, so to use it on another Mac, build it there.
+
+## Updating it
+
+Quit Wavelight, then:
+
+    git pull
+    make install
+
+(With `APPLICATIONS=…` again, if you used it.) Your settings are kept. `make install` replaces the older copy, and
+will not do so while that copy is open.
+
+## Removing it
+
+Quit Wavelight and drag it from Applications to the Bin. To forget its settings and list of recent songs too, run
+`defaults delete local.wavelight.app`. You can then delete the `wavelight` folder. Your songs and saved videos are
+left where they are.
+
+## Other commands
+
+- `make build` builds the app into `build/` without opening it.
+- `make test` runs the tests.
+- `make icon` redraws the app icon, from `scripts/make-icon.swift`.
 
 ## Opening a song
 
-Drag a song onto the window, or choose **File > Open…** (⌘O). You can also use **Open With** in the Finder. Wavelight
-opens MP3, WAV, AIFF and M4A files.
+Drag a song onto the window, or choose **File > Open…** (⌘O) or **File > Open recent**. You can also use **Open With**
+in the Finder. Wavelight opens MP3, WAV, AIFF and M4A files.
 
 It first listens to the whole song, which takes a few seconds (about half a minute for an hour of music). Then press
 play.

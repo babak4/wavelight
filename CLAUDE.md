@@ -8,6 +8,8 @@ Wavelight: a native Mac app (Swift, Metal, AVFoundation; macOS 15+, arm64 only) 
   10; where they disagree, it wins, over the mockup too.
 - Latest spec: `docs/superpowers/specs/2026-12-23-blown-waves-and-credits-design.md` (earlier waves blown into the
   horizon, closing credits). It wins over both.
+- Latest spec: `docs/superpowers/specs/2026-12-23-blown-waves-and-credits-design.md` (earlier waves blown away by the
+  wind, closing credits). Where it disagrees with the two above, it wins.
 - Approved mockup: `docs/superpowers/specs/reference/night-sea-mockup.html` (very long base64 lines near the top; skip
   lines over 5000 characters when reading it)
 - Measurements: `docs/measurements.md`
@@ -18,6 +20,8 @@ Wavelight: a native Mac app (Swift, Metal, AVFoundation; macOS 15+, arm64 only) 
 swift test --package-path WaveKit      # all tests (also: make test); must pass with no warnings
 make build                             # XcodeGen, then a release build of the app into build/
 make run                               # build and open
+make install                           # build and put in /Applications; APPLICATIONS=<folder> for elsewhere
+make icon                              # redraw the icon (scripts/make-icon.swift); commit the images
 swift run --package-path WaveKit -c release wave-preview <song> <out.mp4>   # see what the analysis hears
 
 # Speed tests, release only
@@ -40,7 +44,8 @@ scripts/measure-live.sh <temporary folder>   # late frames in the real app, 5 mi
 | `WaveKit/Sources/WavePlayers` | `LivePlayer`, `EngineOutput`, `Exporter`, `VideoWriter`, `AppModel` (the app's rules) | no SwiftUI |
 | `WaveKit/Sources/WaveTestSupport` | generated songs with known notes and hits | for tests |
 | `WaveKit/Sources/wave-preview` | command-line preview | |
-| `App/` | SwiftUI window, Metal view, menus | keep thin: logic goes in `AppModel` |
+| `App/` | SwiftUI window, Metal view, menus, asset catalogue with the icon | keep thin: logic goes in `AppModel` |
+| `scripts/` | icon drawing, installing (`make install`), live speed measurement | the icon images are drawn, not edited by hand |
 
 ## How the parts fit
 
