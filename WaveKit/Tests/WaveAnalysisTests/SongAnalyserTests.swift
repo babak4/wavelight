@@ -22,59 +22,6 @@ private func isPlayed(_ note: NoteEvent, by found: NoteEvent) -> Bool {
     abs(found.time - note.time) <= 0.03 && abs(found.pitch - note.pitch) <= 1
 }
 
-/// Chords spread over more than two octaves, the upper notes a little softer than the lowest. They are not all
-/// overtones of it, though each has a place among them.
-@Test(arguments: [[45.0, 69, 76], [48, 72, 79], [48, 67, 76]])
-func hearsAChordVoicedAcrossOctaves(chord: [Double]) {
-    var samples = [Float](repeating: 0, count: 48_000 * 10)
-    for (number, pitch) in chord.enumerated() {
-        let frequency = 440 * pow(2, (pitch - 69) / 12)
-        let level = number == 0 ? 0.1 : 0.08
-        for index in samples.indices {
-            let time = Double(index) / 48_000
-            let wave = (1...10).reduce(0) { $0 + sin(2 * .pi * frequency * Double($1) * time) / Double($1) }
-            samples[index] += Float(level * min(time / 0.5, 1) * wave)
-        }
-    }
-    let pad = trackPads(samples)[50]
-    #expect(pad.pitches.count == 3, "\(pad.pitches)")
-    for pitch in chord {
-        #expect(pad.pitches.contains { abs($0 - pitch) <= 0.5 }, "\(pitch): \(pad.pitches)")
-    }
-}
-
-@Test func followsPads() async throws {
-    let song = TestSong.padsOnly()
-    let score = try await analyse(song)
-    #expect(score.pads.count == 200 && score.loudness.count == 200)
-    // A song of one block has the pads of its samples.
-    #expect(score.pads == trackPads(song.samples))
-    // The middle of each of the two chords.
-    for time in [5.0, 14.6] {
-        let pad = score.pad(at: time)
-        let chord = song.truth.pads[Int(time * 10)].pitches
-        #expect(pad.level > 0.5, "at \(time)")
-        #expect(pad.pitches.count == 3, "at \(time): \(pad.pitches)")
-        for pitch in chord {
-            #expect(pad.pitches.contains { abs($0 - pitch) <= 0.5 }, "\(pitch) at \(time): \(pad.pitches)")
-        }
-    }
-}
-
-/// Plucked notes, drums and silence are not held sounds.
-@Test func padsStayLowWithoutPads() async throws {
-    for song in [TestSong.sequence(), TestSong.kickOverBass(), TestSong.hats()] {
-        let levels = try await analyse(song).pads.map(\.level).sorted()
-        #expect(levels[levels.count / 2] < 0.15)
-        #expect(levels[levels.count * 9 / 10] < 0.35)
-    }
-    let mix = try await analyse(TestSong.fullMix())
-    let gap = TestSong.fullMixGap
-    for time in stride(from: gap.lowerBound + 0.5, through: gap.upperBound - 0.5, by: 0.1) {
-        #expect(mix.pad(at: time).level < 0.05, "at \(time)")
-    }
-}
-
 @Test func loudnessFollowsTheSong() async throws {
     // Ten seconds of a tone at each of three levels, 12 dB apart, and then nothing.
     var song = TestSong.padsOnly()
@@ -120,7 +67,7 @@ func hearsAChordVoicedAcrossOctaves(chord: [Double]) {
     // There is nothing to hit but the drum, at the joins or anywhere else.
     #expect(score.hits.isEmpty, "\(score.hits)")
     #expect(score.kicks.map(\.time) == score.kicks.map(\.time).sorted())
-    #expect(score.pads.count == 700 && score.loudness.count == 700)
+    #expect(score.loudness.count == 700)
 }
 
 /// The reduced sound of a song of several blocks is that of the song reduced whole.

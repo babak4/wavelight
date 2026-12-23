@@ -292,7 +292,7 @@ final class Bench: Sendable {
     }
 }
 
-/// Notes, bass drums, other hits, a pad and a steady tone.
+/// Notes, bass drums, other hits and a tone that rises.
 func busyScore(duration: Double) -> Score {
     Score(
         duration: duration,
@@ -301,10 +301,12 @@ func busyScore(duration: Double) -> Score {
         },
         kicks: stride(from: 0, to: duration, by: 0.5).map { HitEvent(time: $0, strength: 0.9) },
         hits: stride(from: 0.25, to: duration, by: 0.5).map { HitEvent(time: $0, strength: 0.6) },
-        pads: Array(repeating: PadFrame(level: 0.9, pitches: [45, 53, 57]), count: Int(duration * 10)),
         loudness: Array(repeating: 0.9, count: Int(duration * 10)),
-        waveform: Waveform(samples: (0..<Int(duration * Double(Waveform.rate))).map {
-            Int16(12_000 * sin(2 * .pi * 220 * Double($0) / Double(Waveform.rate)))
+        // The tone climbs from 100 Hz by 40 Hz a second, so that the waves differ from one frame to the next: those
+        // of a steady tone would stand still.
+        waveform: Waveform(samples: (0..<Int(duration * Double(Waveform.rate))).map { index -> Int16 in
+            let time = Double(index) / Double(Waveform.rate)
+            return Int16(12_000 * sin(2 * .pi * (100 + 20 * time) * time))
         })
     )
 }

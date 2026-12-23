@@ -2,6 +2,12 @@
 
 Taken on 23 December 2026 unless another source is given.
 
+**Since the live waveform and note columns, and the removal of pad detection,** the speed tests were run again on
+23 December 2026, with other programs, not Wavelight's, busy on the processor all the while (load averages of 15 to 46
+from `uptime`). The export and drawing figures, and those for analysis, are from that run. What is marked *before
+this change* was not measured again: live playback and the 60-minute export. The score now keeps a copy of the song's
+sound, about 43 MB an hour, which their memory figures do not include.
+
 - **Machine:** MacBook Air (Mac15,12), Apple M3, 16 GB, built-in 2560 x 1664 screen at 60 Hz.
 - **System:** macOS 26.7.3 (25G342), Xcode 27.2, Swift 6.4.2. All timings are from release builds.
 - **Songs:** all generated (`WaveTestSupport/TestSong.swift`). No real finished mix has been measured.
@@ -10,15 +16,20 @@ Taken on 23 December 2026 unless another source is given.
 
 | Target | Result | Met |
 |---|---|---|
-| 60 fps live at 1080p, under 1% of frames late over 5 minutes | 59.96 pictures a second, 0.072% late | yes |
-| A 60-minute song exports at 1080p | finished in 17 min 12 s | yes |
-| Export memory stays within 200 MB of its level at minute 5 | 288 MB at minute 5, 420 MB at most: 132 MB more | yes |
-| Sync at minute 59 within one frame | 0.00 frames | yes |
-| 1080p export at least as fast as real time | 3.5 times as fast (60 minutes) | yes |
-| A 5-minute song analysed in under 15 s | 2.5 s | yes |
+| 60 fps live at 1080p, under 1% of frames late over 5 minutes | 59.96 pictures a second, 0.072% late (*before this change*) | yes |
+| A 60-minute song exports at 1080p | finished in 17 min 12 s (*before this change*) | yes |
+| Export memory stays within 200 MB of its level at minute 5 | 288 MB at minute 5, 420 MB at most: 132 MB more (*before this change*) | yes |
+| Sync at minute 59 within one frame | 0.00 frames (*before this change*) | yes |
+| 1080p export at least as fast as real time | 2.6 times as fast (60 s song) | yes |
+| A 5-minute song analysed in under 15 s | 2.6 to 4.8 s, run on its own | yes, but see below |
 | At least 90% of clear notes and bass drums found, within 30 ms, on generated songs | notes 95%, bass drums 100% | yes |
 
-Nothing missed its target. 4K export is slower than real time; no target covers it.
+Run on their own, the speed tests met every target. 4K export is slower than real time; no target covers it.
+
+**Run all at once, with the rest of the tests, two targets were missed once each** on the busy machine. In the first
+run, drawing a picture at 4K took 20.9 ms of GPU time against a limit of 20 ms (load 19 to 46). In the second, the
+analysis took 33.5 s against a limit of 15 s (load 22 to 40); drawing at 4K took 11.4 ms then, and the analysis had
+taken 11.2 s in the first. The limits are unchanged.
 
 ## Live playback in the app
 
@@ -42,6 +53,8 @@ A picture counts as late when one or more 60 Hz refreshes passed with the one be
 nine were not looked into. This is one run, on the built-in screen and the built-in sound output.
 
 ## Export of 60 minutes
+
+Measured *before this change*.
 
     WAVELIGHT_SPEED_TESTS=1 WAVELIGHT_LONG_EXPORT_MINUTES=60 swift test --package-path WaveKit -c release \
         -Xswiftc -enable-testing --filter exportsALongSong
@@ -78,11 +91,12 @@ start depends on its shape: from 11 ms early to 15 ms late for bass drums and no
 
 | Song | Time | Highest memory seen |
 |---|---|---|
-| 60 s at 1080p (H.264) | 18.1 s | 316 MB |
-| 60 s at 4K (HEVC) | 71.7 s | 690 MB |
-| 10 minutes at 1080p (a single run while the exporter was written) | 174 s | 224 to 290 MB, not growing |
+| 60 s at 1080p (H.264) | 22.9 s | 434 MB |
+| 60 s at 4K (HEVC) | 74.7 s | 692 MB |
+| 10 minutes at 1080p (a single run while the exporter was written, *before this change*) | 174 s | 224 to 290 MB, not growing |
 
-Memory here is sampled only when progress is reported, so a brief peak could be missed.
+The first two were run on their own, at load 15 to 23. Before this change they took 18.1 s and 71.7 s, at a load that
+was not recorded. Memory here is sampled only when progress is reported, so a brief peak could be missed.
 
 ## Drawing
 
@@ -91,13 +105,18 @@ The same command, with the filter `stepIsFastEnough` or `drawingIsFastEnough`. G
 | | |
 |---|---|
 | One step of the ink simulation | 0.40 ms |
-| Drawing a picture at 1080p | 2.5 ms |
-| Drawing a picture at 4K | 9.8 ms |
+| Drawing a picture at 1080p | 2.2 ms |
+| Drawing a picture at 4K | 9.0 ms |
+
+Each test was run on its own, at load 15 to 22.
 
 ## Analysis
 
-The same command, with the filter `isFastEnough`: 300 s of song (48 kHz mono) analysed in 2.5 s, including opening
-the file, using about 400 MB (measured while it was written). A denser stereo mix will take longer.
+The same command, with the filter `isFastEnough`: 300 s of song (48 kHz mono), including opening the file, analysed in
+2.6 to 2.7 s at load 17 to 21 and in 4.6 to 4.8 s at load 23 to 46. Removing pad detection made no difference that
+could be seen: taken turn about at load 17 to 22, the code before took 2.6 to 2.9 s and the code after 2.6 to 2.7 s.
+About 400 MB was used while the analysis was written (*before this change*; the test does not report memory). A denser
+stereo mix will take longer.
 
 ## Detection
 

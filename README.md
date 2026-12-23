@@ -2,8 +2,8 @@
 
 Wavelight is a Mac app that makes a picture for a finished song. It listens to the whole song, then shows it as a
 night sea: notes fall into the water as drops of coloured ink, the bass drum is lightning, other drums are pale
-ripples, held chords are waves of light on the horizon, and the song's title sails across on them. You can watch it
-while the song plays, and save it as a video for YouTube.
+ripples, the waves of light on the horizon are the song's own waveform, and the song's title sails above them. You can
+watch it while the song plays, and save it as a video for YouTube.
 
 Everything happens on your Mac. Nothing is sent anywhere.
 
@@ -46,6 +46,17 @@ If you bounce the mix again over the same file while it is open, Wavelight notic
 Export. It listens to the song again first, keeping your settings and any title you typed; then press play or Export
 once more.
 
+## What you see
+
+- **The horizon:** the brightest line is the sound you are hearing, the 40 milliseconds around that moment, and the
+  three fainter lines echo the moments just before. Its height is measured against the loud parts of the whole song,
+  so loud passages make tall waves, quiet ones small waves and silence a calm line. The waves are drawn at twice that
+  measure, so that they stand clear, and the very tallest are flattened towards a limit. The water reflects them.
+- **The notes:** each note has its own place across the water, low notes on the left and high on the right, each with
+  its own colour. The places are equally wide and between them fill the water, so they are not spaced as the notes are
+  on a keyboard. A note that the song hardly uses shares the place of the nearest one that it does.
+- **The title:** it glides above the waves and rises slightly when the song is loud.
+
 ## The settings
 
 They are beside the picture, and you see each change straight away.
@@ -59,7 +70,8 @@ They are beside the picture, and you see each change straight away.
 - **Ink lingers:** how long a drop stays before it fades, from 0.3 to 4 seconds. Short suits busy songs; long suits
   slow ones.
 - **Note detail:** low shows only the clearest notes; high shows quieter ones too. Try this first if the picture
-  seems too busy or too empty.
+  seems too busy or too empty. The water is shared out among the notes shown, so moving it may also move the notes to
+  other places.
 
 Everything except the title is remembered for next time.
 

@@ -114,9 +114,9 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
         let song = TestSong.padsOnly()
 
         #expect(song.truth.duration == 20)
-        #expect(song.truth.pads.count == 200)
+        #expect(song.pads.count == 200)
         #expect(song.truth.notes.isEmpty && song.truth.kicks.isEmpty && song.truth.hits.isEmpty)
-        let early = song.truth.pad(at: 5), late = song.truth.pad(at: 15)
+        let early = song.pad(at: 5), late = song.pad(at: 15)
         #expect(early.level > 0.9 && late.level > 0.9)
         #expect(early.pitches.count == 3 && late.pitches.count == 3)
         #expect(early.pitches != late.pitches)
@@ -126,6 +126,17 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
                 #expect(played > 10 * power(of: pitch + 1.5, in: song.samples, span))
             }
         }
+    }
+
+    @Test func padIsTheNearestEntry() {
+        var song = TestSong.hats()
+        #expect(song.pad(at: 1).level == 0 && song.pad(at: 1).pitches.isEmpty)
+        song.pads = [PadFrame(level: 0.2, pitches: [60]), PadFrame(level: 0.6, pitches: [65])]
+
+        #expect(song.pad(at: 0.04) == song.pads[0])
+        #expect(song.pad(at: 0.06) == song.pads[1])
+        #expect(song.pad(at: -1) == song.pads[0])
+        #expect(song.pad(at: 99) == song.pads[1])
     }
 
     @Test func notesAndEchoesSoundTheirPitchAtTheirTime() {
@@ -164,7 +175,7 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
 
         #expect(gap.upperBound - gap.lowerBound == 3)
         #expect(!truth.notes.isEmpty && !truth.kicks.isEmpty && !truth.hits.isEmpty && !song.echoes.isEmpty)
-        #expect(truth.pads.count == Int((truth.duration * 10).rounded(.up)))
+        #expect(song.pads.count == Int((truth.duration * 10).rounded(.up)))
         for note in truth.notes + song.echoes {
             #expect(note.time + note.duration <= gap.lowerBound || note.time >= gap.upperBound)
         }
@@ -173,7 +184,7 @@ private func isSorted(_ times: [Double]) -> Bool { times == times.sorted() }
         #expect(quiet > 0.004 && quiet < 0.0056)
         #expect(peak(song.samples, gap.lowerBound - 1..<gap.lowerBound) > 0.1)
         #expect(peak(song.samples, gap.upperBound..<gap.upperBound + 1) > 0.1)
-        #expect(truth.pad(at: (gap.lowerBound + gap.upperBound) / 2).level == 0)
+        #expect(song.pad(at: (gap.lowerBound + gap.upperBound) / 2).level == 0)
     }
 
     @Test func clicksSoundWhereTheTruthSays() {

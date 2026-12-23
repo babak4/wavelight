@@ -30,21 +30,9 @@ public struct HitEvent: Codable, Equatable, Sendable {
     }
 }
 
-/// The sustained sound at one moment.
-public struct PadFrame: Codable, Equatable, Sendable {
-    public var level: Float
-    /// Up to 3 MIDI note numbers, strongest first.
-    public var pitches: [Double]
-
-    public init(level: Float, pitches: [Double]) {
-        self.level = level
-        self.pitches = pitches
-    }
-}
-
 /// Everything the picture needs to know about a song. Times are in seconds.
 public struct Score: Codable, Equatable, Sendable {
-    /// Seconds between entries of `pads` and `loudness`.
+    /// Seconds between entries of `loudness`.
     private static let curveStep = 0.1
 
     public var duration: Double
@@ -52,8 +40,6 @@ public struct Score: Codable, Equatable, Sendable {
     public var notes: [NoteEvent]
     /// Sorted by time.
     public var kicks, hits: [HitEvent]
-    /// One entry per 0.1 s, starting at time 0.
-    public var pads: [PadFrame]
     /// One entry per 0.1 s, starting at time 0.
     public var loudness: [Float]
     public var waveform: Waveform
@@ -63,7 +49,6 @@ public struct Score: Codable, Equatable, Sendable {
         notes: [NoteEvent] = [],
         kicks: [HitEvent] = [],
         hits: [HitEvent] = [],
-        pads: [PadFrame] = [],
         loudness: [Float] = [],
         waveform: Waveform = Waveform()
     ) {
@@ -71,22 +56,8 @@ public struct Score: Codable, Equatable, Sendable {
         self.notes = notes
         self.kicks = kicks
         self.hits = hits
-        self.pads = pads
         self.loudness = loudness
         self.waveform = waveform
-    }
-
-    /// The level is interpolated; the pitches are those of the nearer entry, because
-    /// blending two chords would invent notes that were never played.
-    public func pad(at time: Double) -> PadFrame {
-        guard let point = Self.curvePoint(at: time, count: pads.count) else {
-            return PadFrame(level: 0, pitches: [])
-        }
-        let lower = pads[point.lower], upper = pads[point.upper]
-        return PadFrame(
-            level: lower.level + (upper.level - lower.level) * point.fraction,
-            pitches: point.fraction < 0.5 ? lower.pitches : upper.pitches
-        )
     }
 
     public func loudness(at time: Double) -> Float {

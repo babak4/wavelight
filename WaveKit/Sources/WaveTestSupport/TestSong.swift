@@ -20,6 +20,13 @@ private let echoLevel: Float = 0.4
 private let kickSound = 0.35
 private let hatSound = 0.08
 
+/// The sustained sound at one moment.
+public struct PadFrame: Equatable, Sendable {
+    public var level: Float
+    /// Up to 3 MIDI note numbers, strongest first.
+    public var pitches: [Double]
+}
+
 /// A synthesised song whose every note and hit is known, for testing what the analysis finds.
 ///
 /// Strengths are the loudness each sound was played at, 0...1. The sounds are those of the approved mockup.
@@ -28,6 +35,8 @@ public struct TestSong: Sendable {
     public var truth: Score
     /// The repeats of notes in `truth.notes`, at the times they sound.
     public var echoes: [NoteEvent] = []
+    /// The pad chords that were played, one entry per 0.1 s from time 0. Empty in a song without pads.
+    public var pads: [PadFrame] = []
     /// Mono, 48 kHz.
     public var samples: [Float]
 
@@ -96,6 +105,12 @@ public struct TestSong: Sendable {
             song.truth.hits.append(HitEvent(time: time, strength: 1))
         }
         return song
+    }
+
+    /// The entry of `pads` nearest a time, clamped at the ends, and silence in a song without pads.
+    public func pad(at time: Double) -> PadFrame {
+        guard !pads.isEmpty else { return PadFrame(level: 0, pitches: []) }
+        return pads[min(max(Int((time * 10).rounded()), 0), pads.count - 1)]
     }
 
     /// Saves the song as a 32-bit float WAV file, so that reading it back gives the same samples.
@@ -189,7 +204,7 @@ private extension TestSong {
     mutating func addPads(in span: ClosedRange<Double>) {
         let empty = PadFrame(level: 0, pitches: [])
         let frames = Int((truth.duration * 10).rounded(.up))
-        truth.pads += Array(repeating: empty, count: max(frames - truth.pads.count, 0))
+        pads += Array(repeating: empty, count: max(frames - pads.count, 0))
 
         let length = (span.upperBound - span.lowerBound - 0.8) / 2
         let count = Int(((length + 0.8) * rate).rounded())
@@ -209,10 +224,10 @@ private extension TestSong {
             wave = filtered(wave, .lowpass, resonance: 1, cutoff: { cutoff[$0] })
             add(vDSP.multiply(wave, envelope), at: start, level: 0.028)
 
-            for frame in truth.pads.indices {
+            for frame in pads.indices {
                 let index = Int(((Double(frame) / 10 - start) * rate).rounded())
-                if envelope.indices.contains(index), envelope[index] > truth.pads[frame].level {
-                    truth.pads[frame] = PadFrame(level: envelope[index], pitches: pitches.map(Double.init))
+                if envelope.indices.contains(index), envelope[index] > pads[frame].level {
+                    pads[frame] = PadFrame(level: envelope[index], pitches: pitches.map(Double.init))
                 }
             }
         }
