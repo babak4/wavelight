@@ -4,9 +4,14 @@ Taken on 23 December 2026 unless another source is given.
 
 **Since the live waveform and note columns, and the removal of pad detection,** the speed tests were run again on
 23 December 2026, with other programs, not Wavelight's, busy on the processor all the while (load averages of 15 to 46
-from `uptime`). The export and drawing figures, and those for analysis, are from that run. What is marked *before
-this change* was not measured again: live playback and the 60-minute export. The score now keeps a copy of the song's
-sound, about 43 MB an hour, which their memory figures do not include.
+from `uptime`). The figures for analysis are from these runs. What is marked *before this change* was not measured
+again: live playback and the 60-minute export. The score now keeps a copy of the song's sound, about 43 MB an hour,
+which their memory figures do not include.
+
+**Since the blown waves and credits,** the drawing and export tests were run again on 23 December 2026, one at a time,
+with their limits unchanged, at load averages of 5 to 7 over the last minute (10 to 14 over the last quarter of an
+hour). The export and drawing figures are from these. Live playback and the 60-minute export have not been measured
+with either.
 
 - **Machine:** MacBook Air (Mac15,12), Apple M3, 16 GB, built-in 2560 x 1664 screen at 60 Hz.
 - **System:** macOS 26.7.3 (25G342), Xcode 27.2, Swift 6.4.2. All timings are from release builds.
@@ -20,16 +25,16 @@ sound, about 43 MB an hour, which their memory figures do not include.
 | A 60-minute song exports at 1080p | finished in 17 min 12 s (*before this change*) | yes |
 | Export memory stays within 200 MB of its level at minute 5 | 288 MB at minute 5, 420 MB at most: 132 MB more (*before this change*) | yes |
 | Sync at minute 59 within one frame | 0.00 frames (*before this change*) | yes |
-| 1080p export at least as fast as real time | 2.6 times as fast (60 s song) | yes |
+| 1080p export at least as fast as real time | 3.1 times as fast (60 s song) | yes |
 | A 5-minute song analysed in under 15 s | 2.6 to 4.8 s, run on its own | yes, but see below |
 | At least 90% of clear notes and bass drums found, within 30 ms, on generated songs | notes 95%, bass drums 100% | yes |
 
 Run on their own, the speed tests met every target. 4K export is slower than real time; no target covers it.
 
-**Run all at once, with the rest of the tests, two targets were missed once each** on the busy machine. In the first
-run, drawing a picture at 4K took 20.9 ms of GPU time against a limit of 20 ms (load 19 to 46). In the second, the
-analysis took 33.5 s against a limit of 15 s (load 22 to 40); drawing at 4K took 11.4 ms then, and the analysis had
-taken 11.2 s in the first. The limits are unchanged.
+**Run all at once, with the rest of the tests, two targets were missed once each** on the busy machine, before the
+blown waves and credits. In the first run, drawing a picture at 4K took 20.9 ms of GPU time against a limit of 20 ms
+(load 19 to 46). In the second, the analysis took 33.5 s against a limit of 15 s (load 22 to 40); drawing at 4K took
+11.4 ms then, and the analysis had taken 11.2 s in the first. The limits are unchanged.
 
 ## Live playback in the app
 
@@ -91,12 +96,14 @@ start depends on its shape: from 11 ms early to 15 ms late for bass drums and no
 
 | Song | Time | Highest memory seen |
 |---|---|---|
-| 60 s at 1080p (H.264) | 22.9 s | 434 MB |
-| 60 s at 4K (HEVC) | 74.7 s | 692 MB |
+| 60 s at 1080p (H.264) | 19.3 s | 336 MB |
+| 60 s at 4K (HEVC) | 76.4 s | 691 MB |
 | 10 minutes at 1080p (a single run while the exporter was written, *before this change*) | 174 s | 224 to 290 MB, not growing |
 
-The first two were run on their own, at load 15 to 23. Before this change they took 18.1 s and 71.7 s, at a load that
-was not recorded. Memory here is sampled only when progress is reported, so a brief peak could be missed.
+The first two were run on their own, at load 5 to 6. Each now makes 68 s of video, not 63 s: the test's song has a
+title and an artist, so it ends with credits, 8 s after the song instead of 3. Before the blown waves and credits they
+took 22.9 s and 74.7 s, at load 15 to 23. Memory here is sampled only when progress is reported, so a brief peak could
+be missed.
 
 ## Drawing
 
@@ -104,11 +111,13 @@ The same command, with the filter `stepIsFastEnough` or `drawingIsFastEnough`. G
 
 | | |
 |---|---|
-| One step of the ink simulation | 0.40 ms |
-| Drawing a picture at 1080p | 2.2 ms |
-| Drawing a picture at 4K | 9.0 ms |
+| One step of the ink simulation | 0.38 ms |
+| Drawing a picture at 1080p, with 10 waves | 4.0 ms (4.1 ms with the credits full) |
+| Drawing a picture at 4K, with 10 waves | 15.7 ms (16.2 ms with the credits full) |
 
-Each test was run on its own, at load 15 to 22.
+Each test was run on its own at load 5 to 7, the step twice and the drawing three times, with results within 0.1 ms of
+each other. The limits are 2 ms for a step, 6 ms at 1080p and 20 ms at 4K. Before the blown waves, with four lines of sound, drawing took
+2.2 ms and 9.0 ms. At 4K, drawing and a step now take nearly the whole of a frame.
 
 ## Analysis
 

@@ -44,7 +44,7 @@ public enum ExportOutcome: Equatable, Sendable {
     public private(set) var song: SongFile?
     public private(set) var player: LivePlayer?
     /// What the picture is made from. A new one takes its place, and `directorNumber` goes up, with each new song
-    /// and each change to a setting that alters the whole picture.
+    /// and each change to a setting that alters the whole picture or its length.
     public private(set) var director: SceneDirector?
     public private(set) var directorNumber = 0
     /// Why something the user asked for was not done.
@@ -57,12 +57,15 @@ public enum ExportOutcome: Equatable, Sendable {
     /// The newest first.
     public private(set) var recentSongs: [URL]
 
-    /// Everything but the title is remembered.
+    /// Everything but the title is remembered. Of the album only what was typed is: a file's own is that song's alone.
     public var settings: SceneSettings {
         didSet {
+            if !isFillingIn, settings.album != oldValue.album { (typedAlbum, albumWasTyped) = (settings.album, true) }
             remember()
-            // The rest only change the lettering, which the picture takes up as it is drawn.
-            if settings.linger != oldValue.linger || settings.noteDetail != oldValue.noteDetail { rebuildSoon() }
+            // Whether there are credits settles how long the picture is. The rest only change the lettering and the
+            // waves, which the picture takes up as it is drawn.
+            if settings.linger != oldValue.linger || settings.noteDetail != oldValue.noteDetail
+                || SceneDirector.tail(for: settings) != SceneDirector.tail(for: oldValue) { rebuildSoon() }
         }
     }
 
@@ -82,6 +85,12 @@ public enum ExportOutcome: Equatable, Sendable {
     }
 
     private var score: Score?
+    /// The album as the user last typed it.
+    @ObservationIgnored private var typedAlbum: String
+    /// Whether the album was typed for this song, and so is not to give way to the file's.
+    @ObservationIgnored private var albumWasTyped = false
+    /// Set while the app puts an album there itself.
+    @ObservationIgnored private var isFillingIn = false
     /// The song's file as it was when it was last read.
     @ObservationIgnored private var stamp: FileStamp?
     /// Goes up with each reading, the same song again included, so that only the latest is taken up.
@@ -121,10 +130,16 @@ public enum ExportOutcome: Equatable, Sendable {
             (defaults.object(forKey: key) as? Double).map { min(max($0, range.lowerBound), range.upperBound) }
         }
         settings.artist = defaults.string(forKey: "artist") ?? settings.artist
+        typedAlbum = defaults.string(forKey: "album") ?? settings.album
+        settings.album = typedAlbum
+        settings.link = defaults.string(forKey: "link") ?? settings.link
         settings.fontName = defaults.string(forKey: "fontName") ?? settings.fontName
         settings.artistStrength = number("artistStrength", in: Self.artistStrengthRange) ?? settings.artistStrength
         settings.linger = number("linger", in: Self.lingerRange) ?? settings.linger
         settings.noteDetail = number("noteDetail", in: 0...1) ?? settings.noteDetail
+        let waves = SceneSettings.waveCounts
+        settings.waveCount = (defaults.object(forKey: "waveCount") as? Int)
+            .map { min(max($0, waves.lowerBound), waves.upperBound) } ?? settings.waveCount
         self.settings = settings
         volume = Float(number("volume", in: 0...1) ?? 1)
         exportSize = defaults.string(forKey: "exportSize") == "uhd" ? .uhd : .hd
@@ -147,6 +162,8 @@ public enum ExportOutcome: Equatable, Sendable {
 
         (notice, exportOutcome) = (nil, nil)
         settings.title = ""
+        albumWasTyped = false
+        fillIn(album: nil)
         songNumber += 1
         read(url)
     }
@@ -197,6 +214,8 @@ public enum ExportOutcome: Equatable, Sendable {
         }
         guard now == stamp else {
             notice = Self.listeningAgain(beforeExport: beforeExport)
+            // One typed as the file had it is the file's again, as with a title.
+            if settings.album == song.album { albumWasTyped = false }
             read(song.url, keeping: settings.title == song.title ? nil : settings.title)
             return false
         }
@@ -218,6 +237,7 @@ public enum ExportOutcome: Equatable, Sendable {
 
     private func show(_ song: SongFile, _ score: Score, keeping title: String?) throws {
         settings.title = title ?? song.title
+        if !albumWasTyped { fillIn(album: song.album) }
         let director = SceneDirector(score: score, settings: settings)
         let player = try makePlayer(song, director)
         player.volume = volume
@@ -230,6 +250,13 @@ public enum ExportOutcome: Equatable, Sendable {
         case Self.listeningAgain(beforeExport: true): notice = Self.listenedAgain(beforeExport: true)
         default: break
         }
+    }
+
+    /// Shows a file's album, or failing that the one last typed. Neither counts as typing it.
+    private func fillIn(album: String?) {
+        isFillingIn = true
+        settings.album = album ?? typedAlbum
+        isFillingIn = false
     }
 
     private func remember(recent url: URL) {
@@ -271,10 +298,13 @@ public enum ExportOutcome: Equatable, Sendable {
 
     private func remember() {
         defaults.set(settings.artist, forKey: "artist")
+        defaults.set(typedAlbum, forKey: "album")
+        defaults.set(settings.link, forKey: "link")
         defaults.set(settings.fontName, forKey: "fontName")
         defaults.set(settings.artistStrength, forKey: "artistStrength")
         defaults.set(settings.linger, forKey: "linger")
         defaults.set(settings.noteDetail, forKey: "noteDetail")
+        defaults.set(settings.waveCount, forKey: "waveCount")
     }
 
     /// Works the picture out again from the same score, once the setting stops changing.
@@ -284,8 +314,11 @@ public enum ExportOutcome: Equatable, Sendable {
         rebuilding = Task {
             try? await Task.sleep(for: settleTime)
             guard !Task.isCancelled, let score else { return }
-            director = SceneDirector(score: score, settings: settings)
+            let director = SceneDirector(score: score, settings: settings)
+            self.director = director
             directorNumber += 1
+            // Or the sound would stop at another time than the picture.
+            player?.follow(director)
         }
     }
 

@@ -60,6 +60,11 @@ extension AppModel {
         "\(Int((fraction * 100).rounded())) per cent"
     }
 
+    /// A number of waves, as VoiceOver is to say it.
+    public static func waves(_ count: Int) -> String {
+        "\(count) wave\(count == 1 ? "" : "s")"
+    }
+
     /// The name to suggest for the video of a song.
     public static func videoName(for title: String) -> String {
         let kept = title.unicodeScalars.map { scalar in

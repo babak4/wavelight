@@ -34,16 +34,20 @@ import WaveTestSupport
         #expect(first.settings.title == "First song")
         first.settings.title = "Changed by hand"
         first.settings.artist = "Night Ferry"
+        first.settings.album = "Tides"
+        first.settings.link = "soundcloud.com/night-ferry"
         first.settings.fontName = "Michroma-Regular"
         first.settings.artistStrength = 0.8
         first.settings.linger = 2.5
         first.settings.noteDetail = 0.2
+        first.settings.waveCount = 3
         first.volume = 0.25
         first.exportSize = .uhd
 
         let next = model()
-        #expect(next.settings == SceneSettings(artist: "Night Ferry", fontName: "Michroma-Regular",
-                                               artistStrength: 0.8, linger: 2.5, noteDetail: 0.2))
+        #expect(next.settings == SceneSettings(artist: "Night Ferry", album: "Tides",
+                                               link: "soundcloud.com/night-ferry", fontName: "Michroma-Regular",
+                                               artistStrength: 0.8, linger: 2.5, noteDetail: 0.2, waveCount: 3))
         #expect(next.volume == 0.25)
         #expect(next.exportSize == .uhd)
         #expect(next.recentSongs.map(\.lastPathComponent) == ["First song.wav"])
@@ -52,7 +56,47 @@ import WaveTestSupport
         await next.loading?.value
         #expect(next.settings.title == "Second song")
         #expect(next.settings.artist == "Night Ferry")
+        #expect(next.settings.album == "Tides")
         #expect(next.player?.volume == 0.25)
+    }
+
+    /// A song's own album belongs to that song: only what the user types is remembered.
+    @Test func anAlbumTagIsNotKept() async throws {
+        let model = model()
+        model.settings.album = "Typed"
+        model.open(try song("Tagged", album: "Tagged"))
+        await model.loading?.value
+        #expect(model.settings.album == "Tagged")
+        // Remembering another setting must not take the tag for what was typed.
+        model.settings.artist = "Night Ferry"
+        #expect(self.model().settings.album == "Typed")
+
+        model.open(try song("Untagged"))
+        #expect(model.settings.album == "Typed")
+        await model.loading?.value
+        #expect(model.settings.album == "Typed")
+        #expect(self.model().settings.album == "Typed")
+    }
+
+    @Test(arguments: ["Another", ""]) func editingAFilledInAlbumCountsAsTypingIt(edited: String) async throws {
+        let model = model()
+        model.settings.album = "Typed"
+        model.open(try song("Tagged", album: "Tagged"))
+        await model.loading?.value
+        model.settings.album = edited
+        #expect(self.model().settings.album == edited)
+
+        model.open(try song("Untagged"))
+        await model.loading?.value
+        #expect(model.settings.album == edited)
+    }
+
+    @Test func anAlbumTypedWhileASongIsReadIsNotWrittenOver() async throws {
+        let model = model()
+        model.open(try song("Tagged", album: "Tagged"))
+        model.settings.album = "Typed"
+        await model.loading?.value
+        #expect(model.settings.album == "Typed")
     }
 
     @Test func startsWithTheDefaults() {
@@ -258,6 +302,11 @@ import WaveTestSupport
         #expect(AppModel.perCent(1) == "100 per cent")
     }
 
+    @Test func saysHowManyWaves() {
+        #expect(AppModel.waves(1) == "1 wave")
+        #expect(AppModel.waves(10) == "10 waves")
+    }
+
     @Test func aRecentSongStaysWhenItCannotBeReadForNow() async throws {
         let model = model()
         let url = try song("On a drive")
@@ -382,6 +431,59 @@ import WaveTestSupport
         model.togglePlay()
         await model.loading?.value
         #expect(model.settings.title == (cleared ? "" : "New name"))
+    }
+
+    @Test(arguments: [nil, "Typed by hand", ""]) func aTypedAlbumIsKeptAndATagFollowsTheFile(typed: String?)
+        async throws {
+        let model = model()
+        model.open(try song("Tagged", album: "Old album"))
+        await model.loading?.value
+        if let typed { model.settings.album = typed }
+
+        _ = try song("Tagged", seconds: 4, album: "New album")
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.album == typed ?? "New album")
+
+        // And again, however many times it is bounced.
+        _ = try song("Tagged", seconds: 6, album: "Third album")
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.album == typed ?? "Third album")
+    }
+
+    @Test(arguments: [false, true]) func anAlbumTheFileGainsTakesTheRememberedOnesPlace(typedForThisSong: Bool)
+        async throws {
+        let model = model()
+        model.settings.album = "Remembered"
+        model.open(try song("Untagged"))
+        await model.loading?.value
+        if typedForThisSong { model.settings.album = "Typed" }
+
+        _ = try song("Untagged", seconds: 4, album: "New album")
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.album == (typedForThisSong ? "Typed" : "New album"))
+
+        // Without a tag once more, it is what was last typed.
+        _ = try song("Untagged", seconds: 6)
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.album == (typedForThisSong ? "Typed" : "Remembered"))
+    }
+
+    /// As with a title: one typed as the file has it is the file's again.
+    @Test func anAlbumPutBackAsTheFileHasItFollowsTheFile() async throws {
+        let model = model()
+        model.open(try song("Tagged", album: "Old album"))
+        await model.loading?.value
+        model.settings.album = "Old albu"
+        model.settings.album = "Old album"
+
+        _ = try song("Tagged", seconds: 4, album: "New album")
+        model.togglePlay()
+        await model.loading?.value
+        #expect(model.settings.album == "New album")
     }
 
     @Test func aChangedSongIsReadAgainInsteadOfExported() async throws {
@@ -519,11 +621,11 @@ import WaveTestSupport
         await model.exporting?.value
     }
 
-    @Test(arguments: [(-5.0, 0.1, 0.3, 0.0, 0.0), (50.0, 1.0, 4.0, 1.0, 1.0)])
+    @Test(arguments: [(-5.0, 0.1, 0.3, 0.0, 0.0, 1), (50.0, 1.0, 4.0, 1.0, 1.0, 10)])
     func rememberedValuesAreKeptInRange(
-        stored: Double, strength: Double, linger: Double, detail: Double, volume: Double
+        stored: Double, strength: Double, linger: Double, detail: Double, volume: Double, waves: Int
     ) {
-        for key in ["artistStrength", "linger", "noteDetail", "volume"] {
+        for key in ["artistStrength", "linger", "noteDetail", "volume", "waveCount"] {
             defaults.set(stored, forKey: key)
         }
         let model = model()
@@ -531,6 +633,50 @@ import WaveTestSupport
         #expect(model.settings.linger == linger)
         #expect(model.settings.noteDetail == detail)
         #expect(model.volume == Float(volume))
+        #expect(model.settings.waveCount == waves)
+    }
+
+    /// With credits the picture runs on 5 s longer, so it is worked out again, and the player told, only when
+    /// there come to be some or none.
+    @Test func creditsChangeTheLength() async throws {
+        let model = model()
+        model.open(try song("Credited"))
+        await model.loading?.value
+        /// Where the player stops, which is where the picture ends.
+        func end() -> Double {
+            model.seek(to: .infinity)
+            return model.player?.time ?? 0
+        }
+        model.settings.artist = "Night Ferry"
+        model.settings.album = "Tides"
+        model.settings.link = "soundcloud.com/night-ferry"
+        // The title alone had made it long already.
+        #expect(model.rebuilding == nil)
+        let (number, frames, long) = (model.directorNumber, try #require(model.director?.frameCount), end())
+
+        model.settings.title = ""
+        model.settings.artist = ""
+        model.settings.album = ""
+        // There is still one.
+        #expect(model.rebuilding == nil)
+        model.settings.link = ""
+        await model.rebuilding?.value
+        #expect(model.directorNumber == number + 1)
+        #expect(model.director?.frameCount == frames - 5 * 60)
+        #expect(end() == long - 5)
+
+        model.settings.link = "soundcloud.com/night-ferry"
+        await model.rebuilding?.value
+        #expect(model.directorNumber == number + 2)
+        #expect(model.director?.frameCount == frames)
+        #expect(end() == long)
+
+        // Another name, or another number of waves, needs no new one.
+        model.settings.link = "soundcloud.com/another-ferry"
+        model.settings.title = "Renamed"
+        model.settings.waveCount = 2
+        await model.rebuilding?.value
+        #expect(model.directorNumber == number + 2)
     }
 
     @Test func noteDetailChangesThePicture() async throws {
@@ -599,17 +745,21 @@ import WaveTestSupport
                  settleTime: .milliseconds(20))
     }
 
-    /// Writes a song, over any there was. `tag` is a title tag inside the file.
-    private func song(_ name: String, seconds: Double = 2, tag: String? = nil) throws -> URL {
+    /// Writes a song, over any there was. `tag` is a title tag inside the file, and `album` an album tag.
+    private func song(_ name: String, seconds: Double = 2, tag: String? = nil, album: String? = nil) throws -> URL {
         let url = folder.appending(path: "\(name).wav")
         try TestSong.clicks(every: 0.5, count: Int(seconds * 2)).write(to: url)
-        guard let tag else { return url }
         func number(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) } }
+        var entries = Data()
+        for case let (entry, text?) in [("INAM", tag), ("IPRD", album)] {
+            var bytes = Data(text.utf8) + [0]
+            let size = bytes.count
+            if size % 2 == 1 { bytes.append(0) }
+            entries += Data(entry.utf8) + number(size) + bytes
+        }
+        guard !entries.isEmpty else { return url }
         var wav = try Data(contentsOf: url)
-        var text = Data(tag.utf8) + [0]
-        let size = text.count
-        if size % 2 == 1 { text.append(0) }
-        wav += Data("LIST".utf8) + number(12 + text.count) + Data("INFOINAM".utf8) + number(size) + text
+        wav += Data("LIST".utf8) + number(4 + entries.count) + Data("INFO".utf8) + entries
         wav.replaceSubrange(4..<8, with: number(wav.count - 8))
         try wav.write(to: url)
         return url

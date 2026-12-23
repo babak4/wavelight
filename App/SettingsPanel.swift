@@ -1,8 +1,9 @@
 import SwiftUI
+import WaveCore
 import WavePlayers
 import WaveScene
 
-/// The title, artist name, font and sliders, with the button that exports.
+/// The title, artist name, album, address, font and sliders, with the button that exports.
 struct SettingsPanel: View {
     @Bindable var model: AppModel
     let window: WindowState
@@ -20,6 +21,14 @@ struct SettingsPanel: View {
                         TextField("Artist name", text: $model.settings.artist)
                             .accessibilityLabel("Artist name")
                     }
+                    field("Album") {
+                        TextField("Album name", text: $model.settings.album)
+                            .accessibilityLabel("Album name")
+                    }
+                    field("SoundCloud") {
+                        TextField("soundcloud.com/your-name", text: $model.settings.link)
+                            .accessibilityLabel("SoundCloud address")
+                    }
                     field("Font") { fontPicker }
                     slider("Name strength", $model.settings.artistStrength,
                            in: AppModel.artistStrengthRange, step: 0.05,
@@ -28,6 +37,8 @@ struct SettingsPanel: View {
                     slider("Ink lingers", $model.settings.linger,
                            in: AppModel.lingerRange, step: 0.1,
                            shown: "\(seconds) s", spoken: "\(seconds) seconds")
+                    slider("Waves", waveCount, in: waveCounts, step: 1,
+                           shown: "\(model.settings.waveCount)", spoken: AppModel.waves(model.settings.waveCount))
                     slider("Note detail", $model.settings.noteDetail, in: 0...1, step: 0.05,
                            shown: model.settings.noteDetail.formatted(.percent.precision(.fractionLength(0))),
                            spoken: AppModel.perCent(model.settings.noteDetail))
@@ -55,6 +66,15 @@ struct SettingsPanel: View {
 
     private var seconds: String {
         model.settings.linger.formatted(.number.precision(.fractionLength(1)))
+    }
+
+    /// The slider deals in fractions, but waves come in whole numbers.
+    private var waveCount: Binding<Double> {
+        Binding(get: { Double(model.settings.waveCount) }, set: { model.settings.waveCount = Int($0) })
+    }
+
+    private var waveCounts: ClosedRange<Double> {
+        Double(SceneSettings.waveCounts.lowerBound)...Double(SceneSettings.waveCounts.upperBound)
     }
 
     private var fontPicker: some View {
