@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import Synchronization
 import WaveCore
 import simd
 
@@ -20,6 +21,16 @@ public final class SceneRenderer {
     /// steps before are done.
     public let commandQueue: MTLCommandQueue
 
+    /// The first thing to go wrong on the GPU, or in giving it work, since the last `prepare`. The pictures from
+    /// then on cannot be trusted.
+    ///
+    /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
+    /// completed, this covers that picture and every step before it.
+    public var failure: (any Error)? {
+        for buffer in buffersInFlight { failures.note(buffer.error) }
+        return failures.first
+    }
+
     /// About 5 ms of work on an M3.
     private static let stepsPerBuffer = 12
     private static let mostBuffersInFlight = 3
@@ -32,6 +43,9 @@ public final class SceneRenderer {
     private var frame = 0
     /// Those that hold simulation steps, oldest first.
     private var buffersInFlight: [MTLCommandBuffer] = []
+    private var failures = FailureLog()
+    /// Replaced in tests, to fail.
+    var makeStepBuffer: (MTLCommandQueue) -> MTLCommandBuffer? = { $0.makeCommandBuffer() }
 
     public init(device: MTLDevice) throws {
         guard let commandQueue = device.makeCommandQueue() else { throw SceneError.noCommandQueue }
@@ -60,6 +74,10 @@ public final class SceneRenderer {
         self.states = states
         self.linger = linger
         simulation.reset()
+        // What fails among the work for the last picture has nothing to do with the next.
+        for buffer in buffersInFlight { buffer.waitUntilCompleted() }
+        buffersInFlight = []
+        failures = FailureLog()
 
         let frame = max(frame, 0)
         let lead = Int((max(2 * linger, 2) * Double(framesPerSecond)).rounded(.up))
@@ -78,16 +96,20 @@ public final class SceneRenderer {
     }
 
     private func runSteps(to last: Int) {
-        if buffersInFlight.count == Self.mostBuffersInFlight { buffersInFlight.removeFirst().waitUntilCompleted() }
-        let buffer = commandQueue.makeCommandBuffer()
-        if let buffer {
-            for next in (frame + 1)...last {
-                simulation.step(states(next), frame: next, linger: linger, into: buffer)
-            }
-            buffer.commit()
-            buffersInFlight.append(buffer)
+        defer { frame = last }
+        if buffersInFlight.count == Self.mostBuffersInFlight {
+            let oldest = buffersInFlight.removeFirst()
+            oldest.waitUntilCompleted()
+            failures.note(oldest.error)
         }
-        frame = last
+        guard let buffer = makeStepBuffer(commandQueue) else { return failures.note(SceneError.noCommandBuffer) }
+        for next in (frame + 1)...last {
+            if !simulation.step(states(next), frame: next, linger: linger, into: buffer) {
+                failures.note(SceneError.noEncoder)
+            }
+        }
+        buffer.commit()
+        buffersInFlight.append(buffer)
     }
 
     /// Draws the frame reached, filling the texture. The shapes are the same at any size.
@@ -102,7 +124,10 @@ public final class SceneRenderer {
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else {
+            return failures.note(SceneError.noEncoder)
+        }
+        commandBuffer.addCompletedHandler { [failures] in failures.note($0.error) }
         defer { encoder.endEncoding() }
 
         let state = states(frame)
@@ -127,6 +152,18 @@ public final class SceneRenderer {
     /// mockup, and the loudest are less than a quarter brighter than silence.
     private static func brightness(loudness: Float) -> Float {
         0.84 + 0.2 * loudness
+    }
+}
+
+/// Remembers the first failure. Metal reports some of them on threads of its own.
+final class FailureLog: Sendable {
+    private let error = Mutex<(any Error)?>(nil)
+
+    var first: (any Error)? { error.withLock { $0 } }
+
+    /// Takes note of an error, if there is one.
+    func note(_ new: (any Error)?) {
+        error.withLock { $0 = $0 ?? new }
     }
 }
 

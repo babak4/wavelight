@@ -38,6 +38,8 @@ import WaveCore
 
         let difference = ultraHD.halved().difference(from: hd)
         #expect(difference < 0.02, "They differ by \(difference)")
+        // So dark a picture differs little even when it is wrong.
+        #expect(difference < 0.005, "They differ by \(difference)")
     }
 
     @Test func scrubbingMatchesPlaying() throws {
@@ -48,6 +50,8 @@ import WaveCore
 
         let difference = scrubbed.picture().difference(from: played.picture())
         #expect(difference < 0.02, "They differ by \(difference)")
+        // So dark a picture differs little even when it is wrong.
+        #expect(difference < 0.005, "They differ by \(difference)")
     }
 
     /// However many frames are drawn, every step is run.
@@ -60,6 +64,38 @@ import WaveCore
         hurried.renderer.advance(to: 20)
 
         #expect(hurried.picture() == smooth.picture())
+    }
+
+    @Test func reportsStepsThatFail() throws {
+        let stage = try Stage()
+        stage.play(busySong, to: 60)
+        _ = stage.picture()
+        #expect(stage.renderer.failure == nil)
+
+        stage.renderer.makeStepBuffer = { _ in nil }
+        stage.renderer.advance(to: 61)
+        #expect(stage.renderer.failure != nil)
+
+        // It is not forgotten when later steps succeed, only by starting again.
+        stage.renderer.makeStepBuffer = { $0.makeCommandBuffer() }
+        stage.renderer.advance(to: 62)
+        _ = stage.picture()
+        #expect(stage.renderer.failure != nil)
+        stage.play(busySong, to: 60)
+        #expect(stage.renderer.failure == nil)
+    }
+
+    @Test func keepsTheFirstFailure() {
+        let failures = FailureLog()
+        failures.note(nil)
+        #expect(failures.first == nil)
+        failures.note(SceneError.noTexture)
+        failures.note(SceneError.noCommandBuffer)
+        failures.note(nil)
+        guard case SceneError.noTexture? = failures.first else {
+            Issue.record("Kept \(String(describing: failures.first))")
+            return
+        }
     }
 
     @Test func dropsShowWhereTheyLand() throws {

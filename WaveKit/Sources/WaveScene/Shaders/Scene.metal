@@ -110,7 +110,8 @@ static float4 inkLight(float2 place, texture2d<float> ink) {
     float3 colour = here.rgb * (1 - exp(-most * 1.7)) * 1.08 / most;
 
     // Thick ink is lit from one side. The step is a cell and a half of the full field of ink, whatever the
-    // size of the texture, which is a single texel when there is no ink.
+    // size of the texture, which is a single texel when there is no ink. The size is `inkSize` in
+    // FluidSimulation.swift.
     float2 step = 1.5 / float2(1536, 864);
     float across = ink.sample(smooth, place + float2(step.x, 0)).a - ink.sample(smooth, place - float2(step.x, 0)).a;
     float along = ink.sample(smooth, place + float2(0, step.y)).a - ink.sample(smooth, place - float2(0, step.y)).a;
@@ -128,6 +129,7 @@ static float3 skyPicture(float2 p, constant Scene &scene) {
 static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, texture2d<float> ink) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
+    // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
     float scale = 1 / (nearness + 0.45);
     float2 place = float2(0.5 + (p.x - 0.5) * scale / 2.222, (scale - 0.6897) / 1.5326);
 

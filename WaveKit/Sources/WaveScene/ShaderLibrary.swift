@@ -5,6 +5,8 @@ enum SceneError: Error {
     case missingShader(String)
     /// The Mac would not provide a texture, or a queue for the GPU's work.
     case noTexture, noCommandQueue
+    /// The Mac would not provide what is needed to give the GPU work.
+    case noCommandBuffer, noEncoder
 }
 
 /// Compiles shaders from the text files bundled with the library, joined together in the order given.

@@ -22,6 +22,7 @@ final class FluidSimulation {
     }
 
     private static let flowSize = (width: 256, height: 144)
+    /// The scene's shader has these numbers too, in `inkLight`.
     private static let inkSize = (width: 1536, height: 864)
     private static let pressurePasses = 22
     private static let rememberedDrops = 32
@@ -87,8 +88,10 @@ final class FluidSimulation {
 
     /// Advances by one frame. Call it for each frame in turn, and commit the command buffers in that order.
     /// - Parameter linger: Seconds for ink to fade to a tenth.
-    func step(_ state: FrameState, frame: Int, linger: Double, into commandBuffer: MTLCommandBuffer) {
-        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return }
+    /// - Returns: False if Metal would not take the work, in which case nothing has moved.
+    @discardableResult
+    func step(_ state: FrameState, frame: Int, linger: Double, into commandBuffer: MTLCommandBuffer) -> Bool {
+        guard let encoder = commandBuffer.makeComputeCommandEncoder() else { return false }
         defer { encoder.endEncoding() }
 
         if needsClearing {
@@ -103,6 +106,7 @@ final class FluidSimulation {
         // Ink fades to a tenth, exp(-2.3), in the time it lingers.
         carry(inkField, decay: 2.3 / Float(linger), encoder: encoder)
         inkField.swap()
+        return true
     }
 
     private func land(_ drops: [Drop], frame: Int, encoder: MTLComputeCommandEncoder) {
@@ -120,6 +124,7 @@ final class FluidSimulation {
     }
 
     /// Where on the water a drop lands: the mockup's `plane`, which undoes the picture's perspective.
+    /// The scene's shader has the same numbers, in `waterPicture`.
     private static func place(of drop: Drop) -> SIMD2<Float> {
         let z = 1 / ((1 - drop.distance) + 0.45)
         return SIMD2(Float(0.5 + (drop.x - 0.5) * z / 2.222), Float((z - 0.6897) / 1.5326))
