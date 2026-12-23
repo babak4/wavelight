@@ -17,34 +17,32 @@ struct Spectrogram {
     func frequency(ofBin bin: Int) -> Double { Double(bin) * outputRate / Double(window) }
 }
 
-/// The Hann-windowed spectrum of 48 kHz mono samples. `window` must be a power of two.
-/// There is a frame centred on every step of 0.01 s from the first sample to the last, and the song counts
-/// as silent beyond its ends.
-func spectrogram(_ samples: [Float], window: Int) -> Spectrogram {
-    precondition(window >= 4 && window.nonzeroBitCount == 1, "the window must be a power of two")
-    let log2n = vDSP_Length(window.trailingZeroBitCount)
-    guard let created = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
-        preconditionFailure("no memory for an FFT of \(window) samples")
-    }
+/// The magnitudes of real transforms of one size.
+final class Transform: Sendable {
+    let size: Int
+    private let log2n: vDSP_Length
     // Only read once made, so every thread can share it.
-    nonisolated(unsafe) let setup = created
-    defer { vDSP_destroy_fftsetup(setup) }
+    private nonisolated(unsafe) let setup: FFTSetup
 
-    let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
-                           count: window, isHalfWindow: false)
-    let half = window / 2
-    let count = (samples.count + hopSamples - 1) / hopSamples
+    /// `size` must be a power of two.
+    init(size: Int) {
+        precondition(size >= 4 && size.nonzeroBitCount == 1, "the window must be a power of two")
+        self.size = size
+        log2n = vDSP_Length(size.trailingZeroBitCount)
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
+            preconditionFailure("no memory for an FFT of \(size) samples")
+        }
+        self.setup = setup
+    }
 
-    let frames = concurrentMap(count) { frame -> [Float] in
-        // The samples under the window, with silence for any that fall outside the song.
-        let first = frame * hopSamples - half
-        let inside = max(first, 0)..<min(first + window, samples.count)
-        var piece = [Float](repeating: 0, count: window)
-        piece.replaceSubrange(inside.lowerBound - first..<inside.upperBound - first, with: samples[inside])
-        vDSP.multiply(piece, hann, result: &piece)
+    deinit { vDSP_destroy_fftsetup(setup) }
 
+    /// Twice the magnitude of each sum of the transform of `piece`, from 0 Hz up to half the sample rate.
+    /// `piece` holds `size` samples.
+    func magnitudes(of piece: [Float]) -> [Float] {
         // vDSP's real transform takes even and odd samples apart, and packs the real value of the
         // highest bin where the imaginary part of the lowest would be.
+        let half = size / 2
         var real = [Float](repeating: 0, count: half), imaginary = real
         var magnitudes = [Float](repeating: 0, count: half + 1)
         real.withUnsafeMutableBufferPointer { real in
@@ -60,6 +58,29 @@ func spectrogram(_ samples: [Float], window: Int) -> Spectrogram {
                 magnitudes[half] = abs(highest)
             }
         }
+        return magnitudes
+    }
+}
+
+/// The Hann-windowed spectrum of 48 kHz mono samples. `window` must be a power of two.
+/// There is a frame centred on every step of 0.01 s from the first sample to the last, and the song counts
+/// as silent beyond its ends.
+func spectrogram(_ samples: [Float], window: Int) -> Spectrogram {
+    let transform = Transform(size: window)
+    let hann = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized,
+                           count: window, isHalfWindow: false)
+    let half = window / 2
+    let count = (samples.count + hopSamples - 1) / hopSamples
+
+    let frames = concurrentMap(count) { frame -> [Float] in
+        // The samples under the window, with silence for any that fall outside the song.
+        let first = frame * hopSamples - half
+        let inside = max(first, 0)..<min(first + window, samples.count)
+        var piece = [Float](repeating: 0, count: window)
+        piece.replaceSubrange(inside.lowerBound - first..<inside.upperBound - first, with: samples[inside])
+        vDSP.multiply(piece, hann, result: &piece)
+
+        var magnitudes = transform.magnitudes(of: piece)
         // The transform returns twice the sum, and the window adds up to half its length.
         vDSP.multiply(2 / Float(window), magnitudes, result: &magnitudes)
         return magnitudes
@@ -159,7 +180,7 @@ private func runningMedians(_ line: [Float], length: Int) -> [Float] {
 }
 
 /// `(0..<count).map(make)`, spread over the processor's cores.
-private func concurrentMap<Element>(_ count: Int, _ make: @Sendable (Int) -> Element) -> [Element] {
+func concurrentMap<Element>(_ count: Int, _ make: @Sendable (Int) -> Element) -> [Element] {
     [Element](unsafeUninitializedCapacity: count) { buffer, initialised in
         nonisolated(unsafe) let buffer = buffer
         DispatchQueue.concurrentPerform(iterations: count) { buffer.initializeElement(at: $0, to: make($0)) }
