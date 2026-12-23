@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "WaveCore", targets: ["WaveCore"]),
         .library(name: "WaveAnalysis", targets: ["WaveAnalysis"]),
+        .library(name: "WaveScene", targets: ["WaveScene"]),
         .library(name: "WavePlayers", targets: ["WavePlayers"]),
         .executable(name: "wave-preview", targets: ["wave-preview"]),
     ],
@@ -16,6 +17,9 @@ let package = Package(
         .target(name: "WaveAnalysis", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveAnalysisTests", dependencies: ["WaveAnalysis", "WaveTestSupport"],
                     resources: [.copy("Fixtures")]),
+        // Copied as text, not compiled: the shaders are compiled at launch.
+        .target(name: "WaveScene", dependencies: ["WaveCore"], resources: [.copy("Shaders")]),
+        .testTarget(name: "WaveSceneTests", dependencies: ["WaveScene", "WaveCore"]),
         .target(name: "WavePlayers", dependencies: ["WaveAnalysis", "WaveCore"]),
         .testTarget(name: "WavePlayersTests", dependencies: ["WavePlayers", "WaveTestSupport"]),
         .executableTarget(name: "wave-preview", dependencies: ["WaveAnalysis", "WaveCore", "WavePlayers"]),
