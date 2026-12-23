@@ -21,7 +21,6 @@ final class EngineOutput: SoundOutput, @unchecked Sendable {
     private static let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
 
     private let song: URL
-    private let end: Double
     private let makeEngine: @Sendable () throws -> AVAudioEngine
     private let clock = Mutex(RunClock())
     var report: (@MainActor @Sendable (SoundEvent) -> Void)?
@@ -41,11 +40,8 @@ final class EngineOutput: SoundOutput, @unchecked Sendable {
     private var given = 0
     private var volume: Float = 1
 
-    /// - Parameter end: The song time at which to stop. After the song there is silence.
-    init(song: URL, end: Double,
-         makeEngine: @escaping @Sendable () throws -> AVAudioEngine = EngineOutput.deviceEngine) {
+    init(song: URL, makeEngine: @escaping @Sendable () throws -> AVAudioEngine = EngineOutput.deviceEngine) {
         self.song = song
-        self.end = end
         self.makeEngine = makeEngine
     }
 
@@ -54,9 +50,9 @@ final class EngineOutput: SoundOutput, @unchecked Sendable {
     var played: Double { clock.withLock { $0.played(at: mach_absolute_time()) } }
     var delay: Double { clock.withLock { $0.delay } }
 
-    func start(from position: Double) {
+    func start(from position: Double, to end: Double) {
         let run = newRun()
-        queue.async { self.begin(run, from: position) }
+        queue.async { self.begin(run, from: position, to: end) }
     }
 
     func stop() {
@@ -101,7 +97,7 @@ final class EngineOutput: SoundOutput, @unchecked Sendable {
 
     // MARK: On the queue
 
-    private func begin(_ run: Int, from position: Double) {
+    private func begin(_ run: Int, from position: Double, to end: Double) {
         guard isCurrent(run) else { return }
         do {
             player.stop()

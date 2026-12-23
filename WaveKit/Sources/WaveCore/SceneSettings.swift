@@ -4,6 +4,9 @@ import Foundation
 public struct SceneSettings: Codable, Equatable, Sendable {
     public var title: String
     public var artist: String
+    /// The album and the SoundCloud address, for the credits.
+    public var album: String
+    public var link: String
     /// PostScript name of the font for the title and artist name.
     public var fontName: String
     public var artistStrength: Double
@@ -19,6 +22,8 @@ public struct SceneSettings: Codable, Equatable, Sendable {
     public init(
         title: String = "",
         artist: String = "",
+        album: String = "",
+        link: String = "",
         fontName: String = "Jost-Light",
         artistStrength: Double = 0.5,
         linger: Double = 1.0,
@@ -27,6 +32,8 @@ public struct SceneSettings: Codable, Equatable, Sendable {
     ) {
         self.title = title
         self.artist = artist
+        self.album = album
+        self.link = link
         self.fontName = fontName
         self.artistStrength = artistStrength
         self.linger = linger

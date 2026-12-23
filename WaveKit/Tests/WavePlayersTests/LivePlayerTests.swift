@@ -116,6 +116,47 @@ import WaveTestSupport
         #expect(player.time == 23)
     }
 
+    /// As when credits are typed in or cleared.
+    @Test func followsANewLength() {
+        let score = busyScore(duration: 20)
+        // 23 s and 28 s.
+        let short = SceneDirector(score: score, settings: SceneSettings())
+        let long = SceneDirector(score: score, settings: SceneSettings(title: "Slow Meridian"))
+
+        output.delay = 0.2
+        player.play()
+        #expect(output.end == 23)
+        output.played = 22
+        // The same length leaves the sound alone.
+        player.follow(short)
+        #expect(output.position == 0 && output.played == 22)
+
+        player.follow(long)
+        #expect(player.isPlaying)
+        #expect(abs(output.position! - 21.8) < 1e-9)
+        #expect(output.end == 28)
+        #expect(abs(player.time - 21.8) < 1e-9)
+        output.played = 100
+        #expect(player.time == 28)
+        #expect(player.frameToShow() == 1679)
+        output.report?(.ended)
+        #expect(!player.isPlaying && player.time == 28)
+
+        // Stopped, it stays where it is, or goes to an end that is now sooner.
+        player.follow(short)
+        #expect(!player.isPlaying && player.time == 23)
+        player.seek(to: 7)
+        player.follow(long)
+        #expect(!player.isPlaying && player.time == 7)
+
+        // Playing past a sooner end stops there.
+        player.play()
+        output.played = 20
+        player.follow(short)
+        #expect(!player.isPlaying && player.time == 23)
+        #expect(output.position == nil)
+    }
+
     @Test func goesOnFromWhatWasHeardWhenTheDeviceChanges() {
         output.delay = 0.2
         player.play()
@@ -305,8 +346,8 @@ import WaveTestSupport
 @MainActor @Suite(.serialized) struct EngineOutputTests {
     @Test(arguments: [0, 1.5]) func soundsAsTheExportDoes(start: Double) async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
-        studio.output.start(from: start)
+        let studio = Studio(bench.song)
+        studio.output.start(from: start, to: 8)
         let heard = try await studio.render(seconds: 8 - start)
 
         // The writer of videos reads the song in the same way.
@@ -325,12 +366,12 @@ import WaveTestSupport
 
     @Test func forgetsOlderSeeks() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
-        studio.output.start(from: 7.8)
+        let studio = Studio(bench.song)
+        studio.output.start(from: 7.8, to: 8)
         _ = try await studio.render(seconds: 0.1)
         // The first is about to end when the rest arrive.
-        for step in 0..<100 { studio.output.start(from: Double(step) * 0.04) }
-        studio.output.start(from: 2)
+        for step in 0..<100 { studio.output.start(from: Double(step) * 0.04, to: 8) }
+        studio.output.start(from: 2, to: 8)
         #expect(studio.output.played == 0)
         let heard = try await studio.render(seconds: 1)
 
@@ -345,8 +386,8 @@ import WaveTestSupport
     /// As when the Mac is too busy to read the song for longer than there is sound waiting.
     @Test func noticesWhenItRunsDry() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8, longestRender: 144_000)
-        studio.output.start(from: 0)
+        let studio = Studio(bench.song, longestRender: 144_000)
+        studio.output.start(from: 0, to: 8)
         try await eventually { studio.output.isFed }
         let engine = try #require(studio.engine)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 144_000))
@@ -357,23 +398,23 @@ import WaveTestSupport
     /// Less than half a sample from the end there is nothing left to play.
     @Test func endsWhenNothingIsLeft() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
-        studio.output.start(from: 8 - 0.2 / 48_000)
+        let studio = Studio(bench.song)
+        studio.output.start(from: 8 - 0.2 / 48_000, to: 8)
         try await eventually { studio.events.contains(.ended) }
     }
 
     /// A seek and a change of device at once: what the old device had played says nothing of the new run.
     @Test func startsAfreshWhenTheDeviceChangesDuringASeek() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
-        studio.output.start(from: 0)
+        let studio = Studio(bench.song)
+        studio.output.start(from: 0, to: 8)
         _ = try await studio.render(seconds: 2)
         try await eventually { studio.events == [.began] }
 
         let old = try #require(studio.engine)
         studio.output.queue.suspend()
         NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: old)
-        studio.output.start(from: 3)
+        studio.output.start(from: 3, to: 8)
         studio.output.queue.resume()
         try await eventually { studio.output.isFed && studio.events.count > 1 }
         #expect(studio.engine !== old)
@@ -384,7 +425,7 @@ import WaveTestSupport
 
     @Test func survivesDeviceChange() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
+        let studio = Studio(bench.song)
         let player = LivePlayer(director: SceneDirector(score: busyScore(duration: 5), settings: SceneSettings()),
                                 output: studio.output)
         player.play()
@@ -406,7 +447,7 @@ import WaveTestSupport
 
     @Test func pausesWithoutADevice() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let output = EngineOutput(song: bench.song.url, end: 8) { throw SoundError.noDevice }
+        let output = EngineOutput(song: bench.song.url) { throw SoundError.noDevice }
         let player = LivePlayer(director: SceneDirector(score: busyScore(duration: 5), settings: SceneSettings()),
                                 output: output)
         player.seek(to: 2)
@@ -418,9 +459,9 @@ import WaveTestSupport
 
     @Test func volumeChangesTheSound() async throws {
         let bench = try await Bench(.sequence(seconds: 5))
-        let studio = Studio(bench.song, end: 8)
+        let studio = Studio(bench.song)
         studio.output.setVolume(0)
-        studio.output.start(from: 0)
+        studio.output.start(from: 0, to: 8)
         #expect(try await studio.render(seconds: 1).allSatisfy { $0 == 0 })
     }
 
@@ -478,10 +519,13 @@ final class FakeOutput: SoundOutput, @unchecked Sendable {
     var report: (@MainActor @Sendable (SoundEvent) -> Void)?
     /// Where it was last started, or nil once stopped.
     private(set) var position: Double?
+    /// The end it was last given.
+    private(set) var end: Double?
     private(set) var volume: Float?
 
-    func start(from position: Double) {
+    func start(from position: Double, to end: Double) {
         self.position = position
+        self.end = end
         played = 0
     }
 
@@ -511,9 +555,9 @@ final class FakeOutput: SoundOutput, @unchecked Sendable {
     private(set) var events: [SoundEvent] = []
     var engine: AVAudioEngine? { engines.current }
 
-    init(_ song: SongFile, end: Double, longestRender: AVAudioFrameCount = 4_800) {
+    init(_ song: SongFile, longestRender: AVAudioFrameCount = 4_800) {
         engines = Engines(longestRender: longestRender)
-        output = EngineOutput(song: song.url, end: end, makeEngine: engines.make)
+        output = EngineOutput(song: song.url, makeEngine: engines.make)
         output.report = { [weak self] in self?.events.append($0) }
     }
 

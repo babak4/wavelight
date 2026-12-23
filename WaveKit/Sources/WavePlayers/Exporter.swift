@@ -38,8 +38,8 @@ public struct Exporter: Sendable {
         self.makeFolder = makeFolder
     }
 
-    /// Writes the video, with 3 s of silence for the picture to fade in after the song. Any older file is replaced,
-    /// but only once the new one is complete.
+    /// Writes the video, with silence after the song while the picture fades and shows any credits. Any older file
+    /// is replaced, but only once the new one is complete.
     ///
     /// Reports how far it has got, from 0 to 1. Cancelling the task stops it, and it then throws
     /// `CancellationError`. All other errors are `ExportError`s.
@@ -64,7 +64,7 @@ public struct Exporter: Sendable {
     private func write(_ director: SceneDirector, song: SongFile, settings: SceneSettings, size: VideoSize,
                        to destination: URL, progress: @Sendable (Double) -> Void) async throws {
         let maker = try PictureMaker(size: size, makeRenderer: makeRenderer)
-        let writer = try VideoWriter(to: destination, size: size, song: song.url, tail: SceneDirector.tail,
+        let writer = try VideoWriter(to: destination, size: size, song: song.url, tail: director.tail,
                                      workingIn: makeFolder(destination))
         defer { writer.cancel() }
         var meter = ProgressMeter()

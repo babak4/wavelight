@@ -5,7 +5,8 @@ import WaveCore
 
 /// Plays a song, and says which picture belongs to what is being heard.
 @MainActor @Observable public final class LivePlayer {
-    /// Turns false by itself once the picture has faded, 3 s after the song, or if there is nothing to play through.
+    /// Turns false by itself at the end of the picture, some seconds after the song, or if there is nothing to play
+    /// through.
     public private(set) var isPlaying = false {
         // Only here, so that every way of starting and stopping is covered.
         didSet {
@@ -29,14 +30,13 @@ import WaveCore
     /// Kept while playing: letting it go, as going away does too, lets the screen sleep again.
     @ObservationIgnored private var awake: AnyObject?
     @ObservationIgnored private let keepAwake: @MainActor () -> AnyObject
-    private let frameCount: Int
+    private var frameCount: Int
     private var end: Double { Double(frameCount) / Double(framesPerSecond) }
 
     /// Throws a `SongError` if the song can no longer be read.
     public convenience init(song: SongFile, director: SceneDirector) throws {
         _ = try SongReader(url: song.url, channels: 2)
-        let end = Double(director.frameCount) / Double(framesPerSecond)
-        self.init(director: director, output: EngineOutput(song: song.url, end: end))
+        self.init(director: director, output: EngineOutput(song: song.url))
     }
 
     /// - Parameter keepAwake: Returns what keeps the screen on for as long as it is kept.
@@ -65,6 +65,17 @@ import WaveCore
         if position < end { start() } else { stop(at: end) }
     }
 
+    /// Takes up the length of another director of the same song, and goes on from the same time, or from the end if
+    /// that is now sooner.
+    public func follow(_ director: SceneDirector) {
+        // Starting the sound again leaves a gap in it, so not for nothing.
+        guard director.frameCount != frameCount else { return }
+        // Read before the end moves.
+        let now = time
+        frameCount = director.frameCount
+        seek(to: now)
+    }
+
     /// The song time being heard now. It runs on past the end of the song while the picture fades.
     ///
     /// It changes all the time, which observation does not notice: ask for it whenever a picture is drawn.
@@ -83,7 +94,7 @@ import WaveCore
 
     private func start() {
         latest = position
-        output.start(from: position)
+        output.start(from: position, to: end)
     }
 
     private func stop(at time: Double) {
@@ -135,15 +146,16 @@ enum SoundEvent: Equatable, Sendable {
 
 /// Something that plays a song, and is the clock for it. Tests have one with a clock that they set.
 protocol SoundOutput: AnyObject, Sendable {
-    /// Seconds of sound that have left the Mac since `start`, counting on while the picture fades.
+    /// Seconds of sound that have left the Mac since `start`, counting on in silence after the song.
     var played: Double { get }
     /// Seconds from then until it is heard.
     var delay: Double { get }
     /// Told only of what concerns the latest `start`, and nothing after `stop`. Set it before either.
     var report: (@MainActor @Sendable (SoundEvent) -> Void)? { get set }
 
-    /// Plays from a song time, in place of anything playing. It returns at once.
-    @MainActor func start(from position: Double)
+    /// Plays from a song time to another, in place of anything playing, with silence after the song. It returns at
+    /// once.
+    @MainActor func start(from position: Double, to end: Double)
     @MainActor func stop()
     @MainActor func setVolume(_ volume: Float)
 }

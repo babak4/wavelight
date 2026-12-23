@@ -58,6 +58,8 @@ public struct FrameState: Equatable, Sendable {
     public var titleProgress: Float
     /// How strongly the artist name shows.
     public var artistLevel: Float
+    /// How strongly the credits show, 0...1.
+    public var creditsLevel: Float
     /// Brightness of the whole picture, from 0 (dark) to 1.
     public var fade: Float
 
@@ -68,6 +70,7 @@ public struct FrameState: Equatable, Sendable {
         loudness: Float = 0,
         titleProgress: Float = -1,
         artistLevel: Float = 0,
+        creditsLevel: Float = 0,
         fade: Float = 1
     ) {
         self.drops = drops
@@ -76,6 +79,7 @@ public struct FrameState: Equatable, Sendable {
         self.loudness = loudness
         self.titleProgress = titleProgress
         self.artistLevel = artistLevel
+        self.creditsLevel = creditsLevel
         self.fade = fade
     }
 }
@@ -83,8 +87,10 @@ public struct FrameState: Equatable, Sendable {
 /// Turns a score into instructions for each frame of the picture. The same score and settings always give
 /// the same instructions.
 public struct SceneDirector: Sendable {
-    /// Seconds the picture runs on after the song, fading to dark.
-    public static let tail = 3.0
+    /// Seconds the picture takes to fade to dark after the song. With no credits, it ends there.
+    static let fadeTime = 3.0
+    /// Seconds it runs on after the song when there are credits, for them to be read.
+    private static let creditsTime = 8.0
     /// The most drops of ink, and separately of other ripples, in any one second.
     private static let dropsPerSecond = 12
     /// Frames from an earlier wave being let go until it is gone into the horizon.
@@ -94,6 +100,8 @@ public struct SceneDirector: Sendable {
         SIMD3(1, 0.36, 0.04), SIMD3(1, 0.10, 0.36), SIMD3(0.72, 0.16, 1), SIMD3(0.16, 0.5, 1), SIMD3(0.06, 0.95, 0.85),
     ]
 
+    /// Seconds the picture runs on after the song: `tail(for:)` of the settings it was made with.
+    public let tail: Double
     public let frameCount: Int
     private let duration: Double
     private var artistStrength: Float = 0
@@ -107,9 +115,15 @@ public struct SceneDirector: Sendable {
     private let lightningPlaces: [SIMD2<Float>]
     private let loudness: [Float]
 
+    /// Seconds the picture of a song runs on after it.
+    public static func tail(for settings: SceneSettings) -> Double {
+        Credits(settings).isEmpty ? fadeTime : creditsTime
+    }
+
     public init(score: Score, settings: SceneSettings) {
         duration = score.duration
-        frameCount = Int(((score.duration + Self.tail) * Double(framesPerSecond)).rounded())
+        tail = Self.tail(for: settings)
+        frameCount = Int(((score.duration + tail) * Double(framesPerSecond)).rounded())
         title = TitleSchedule(duration: score.duration)
         waveform = score.waveform
 
@@ -124,7 +138,7 @@ public struct SceneDirector: Sendable {
     }
 
     /// Takes up the artist strength, whether there is a title, and the number of waves, without working out the
-    /// rest of the picture again.
+    /// rest of the picture again. Its length, and so whether it ends with credits, stays as it was made.
     public mutating func updateLook(settings: SceneSettings) {
         waveCount = min(max(settings.waveCount, SceneSettings.waveCounts.lowerBound),
                         SceneSettings.waveCounts.upperBound)
@@ -142,8 +156,8 @@ public struct SceneDirector: Sendable {
             lightningPlace: lightningPlaces[index],
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
-            // With no title to make way for, the artist name stays.
-            artistLevel: artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1),
+            artistLevel: artistLevel(at: time),
+            creditsLevel: creditsLevel(at: time),
             fade: fade(at: time)
         )
     }
@@ -180,10 +194,30 @@ public struct SceneDirector: Sendable {
         return waves
     }
 
-    /// Full until the song ends, then down to dark over the tail.
+    private var hasCredits: Bool { tail > Self.fadeTime }
+
+    /// The time of the last frame.
+    private var lastTime: Double { Double(frameCount - 1) / Double(framesPerSecond) }
+
+    /// Full until the song ends, then down to dark over the next 3 s.
     private func fade(at time: Double) -> Float {
-        let lastTime = Double(frameCount - 1) / Double(framesPerSecond)
-        return Float(1 - smoothstep(duration, lastTime, time))
+        Float(1 - smoothstep(duration, lastTime - (tail - Self.fadeTime), time))
+    }
+
+    /// With no title to make way for, the artist name stays, but for credits, which say it again.
+    private func artistLevel(at time: Double) -> Float {
+        let level = artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1)
+        return hasCredits ? level * Float(1 - smoothstep(duration, duration + 1, time)) : level
+    }
+
+    /// In as the picture fades, held for 4 s, and out over the last second.
+    private func creditsLevel(at time: Double) -> Float {
+        guard hasCredits else { return 0 }
+        let since = time - duration
+        let come = smoothstep(0, Self.fadeTime, since)
+        // Gone on the last frame itself, which may be a little short of 8 s after the song.
+        let gone = smoothstep(Self.creditsTime - 1, lastTime - duration, since)
+        return Float(come * (1 - gone))
     }
 }
 

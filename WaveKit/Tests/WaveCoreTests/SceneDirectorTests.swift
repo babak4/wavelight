@@ -209,7 +209,8 @@ import WaveCore
 
         if duration < 12 {
             #expect(progress.isEmpty)
-            #expect(states(director).allSatisfy { $0.artistLevel == 0.5 })
+            // While the song lasts: after it, the name makes way for the credits.
+            #expect(states(director)[...(Int(duration) * 60)].allSatisfy { $0.artistLevel == 0.5 })
         } else {
             #expect(progress.first == 0 && progress.last == 1)
             #expect(progress.count == 14 * 60 + 1)
@@ -361,6 +362,79 @@ import WaveCore
         #expect(director.state(frame: director.frameCount - 1).fade == 0)
         #expect(states(director)[0...(30 * 60)].allSatisfy { $0.fade == 1 })
         expectSmooth(states(director).map(\.fade), step: 0.03)
+    }
+
+    @Test func creditsComeAndGo() {
+        let director = SceneDirector(score: Score(duration: 30), settings: SceneSettings(title: "Slow Meridian"))
+        let states = states(director)
+
+        #expect(director.tail == 8)
+        #expect(director.frameCount == 38 * 60)
+        #expect(states[0...(30 * 60)].allSatisfy { $0.creditsLevel == 0 })
+        #expect(abs(states[31 * 60 + 30].creditsLevel - 0.5) < 1e-5)
+        #expect(states[(33 * 60)...(37 * 60)].allSatisfy { $0.creditsLevel == 1 })
+        #expect(states.last?.creditsLevel == 0)
+        expectSmooth(states.map(\.creditsLevel), step: 0.03)
+        // The picture fades in the first 3 s, as it does with nothing to credit.
+        #expect(states[0...(30 * 60)].allSatisfy { $0.fade == 1 })
+        #expect(states[(33 * 60)...].allSatisfy { $0.fade == 0 })
+        expectSmooth(states.map(\.fade), step: 0.03)
+    }
+
+    /// Whatever fraction of a frame the song ends on.
+    @Test(arguments: [20.004, 20.008, 20.0125])
+    func creditsAreGoneByTheLastFrame(duration: Double) {
+        let settings = SceneSettings(artist: "Night Ferry")
+        let director = SceneDirector(score: Score(duration: duration), settings: settings)
+
+        #expect(director.state(frame: director.frameCount - 1).creditsLevel == 0)
+        #expect(director.state(frame: director.frameCount - 1).fade == 0)
+    }
+
+    @Test(arguments: [SceneSettings(), SceneSettings(title: " ", artist: "\n", album: "  ", link: "https://")])
+    func noCreditsEndsAsBefore(settings: SceneSettings) {
+        let director = SceneDirector(score: Score(duration: 30), settings: settings)
+        let states = states(director)
+
+        #expect(director.tail == 3)
+        #expect(director.frameCount == 33 * 60)
+        #expect(states.allSatisfy { $0.creditsLevel == 0 })
+        #expect(states[0...(30 * 60)].allSatisfy { $0.fade == 1 })
+        #expect(states.last?.fade == 0)
+        expectSmooth(states.map(\.fade), step: 0.03)
+    }
+
+    /// The faint name on the water goes as the credits come.
+    @Test(arguments: ["", "Slow Meridian"])
+    func artistMakesWayForTheCredits(title: String) {
+        let settings = SceneSettings(title: title, artist: "Night Ferry", artistStrength: 0.7)
+        let levels = states(SceneDirector(score: Score(duration: 30), settings: settings)).map(\.artistLevel)
+
+        #expect(levels[30 * 60] == (title.isEmpty ? 0.7 : levels[29 * 60]))
+        #expect(levels[30 * 60] > 0)
+        #expect(levels[(31 * 60)...].allSatisfy { $0 == 0 })
+        expectSmooth(Array(levels[(30 * 60)...]), step: 0.02)
+    }
+
+    @Test(arguments: [15.0, 50, 300])
+    func creditsLeaveTheTitleItsTimes(duration: Double) {
+        let score = Score(duration: duration)
+        let without = states(SceneDirector(score: score, settings: SceneSettings())).map(\.titleProgress)
+        let with = states(SceneDirector(score: score, settings: SceneSettings(title: "Slow Meridian")))
+            .map(\.titleProgress)
+
+        #expect(Array(with.prefix(without.count)) == without)
+        #expect(with.dropFirst(without.count).allSatisfy { $0 == -1 })
+    }
+
+    /// Or a picture already under way would end at another time than its sound.
+    @Test func theLengthIsFixedWhenMade() {
+        var director = SceneDirector(score: Score(duration: 30), settings: SceneSettings())
+
+        director.updateLook(settings: SceneSettings(title: "Slow Meridian", artist: "Night Ferry"))
+
+        #expect(director.tail == 3 && director.frameCount == 33 * 60)
+        #expect((0..<director.frameCount).allSatisfy { director.state(frame: $0).creditsLevel == 0 })
     }
 
     @Test func sameEveryTime() {

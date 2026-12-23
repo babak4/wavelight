@@ -155,6 +155,46 @@ private func littleEndian(_ value: Int) -> Data {
     withUnsafeBytes(of: UInt32(value).littleEndian) { Data($0) }
 }
 
+/// An MP3's tags are read by AVFoundation, and a WAV's by Core Audio. A blank one is no album.
+@Test(arguments: ["mp3", "wav"], ["Night Crossings", "Café – Nuit", "  "])
+func readsTheAlbum(kind: String, album: String) async throws {
+    let folder = try Folder()
+    let url: URL
+    if kind == "mp3" {
+        let fixture = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3",
+                                                     subdirectory: "Fixtures"))
+        var mp3 = try Data(contentsOf: fixture)
+        // One more frame at the head of the ID3 tag, whose length is in its last header byte. UTF-8, and short.
+        let text = Data([3]) + Data(album.utf8)
+        mp3.insert(contentsOf: Data("TALB".utf8) + [0, 0, 0, UInt8(text.count), 0, 0] + text, at: 10)
+        mp3[9] += UInt8(10 + text.count)
+        url = folder.url.appending(path: "album.mp3")
+        try mp3.write(to: url)
+    } else {
+        url = try folder.write("untitled.wav")
+        var wav = try Data(contentsOf: url)
+        var text = Data(album.utf8) + [0]
+        let size = text.count
+        if size % 2 == 1 { text.append(0) }
+        // After another entry, of an odd length and so padded.
+        let list = Data("INFOINAM".utf8) + littleEndian(5) + Data("Song\0\0".utf8)
+            + Data("IPRD".utf8) + littleEndian(size) + text
+        wav += Data("LIST".utf8) + littleEndian(list.count) + list
+        wav.replaceSubrange(4..<8, with: littleEndian(wav.count - 8))
+        try wav.write(to: url)
+    }
+
+    let song = try await SongFile(url: url)
+    #expect(song.album == (album == "  " ? nil : album))
+}
+
+@Test func noAlbumWithoutATag() async throws {
+    let folder = try Folder()
+    let mp3 = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    #expect(try await SongFile(url: mp3).album == nil)
+    #expect(try await SongFile(url: folder.write("Night Drive.wav")).album == nil)
+}
+
 /// Core Audio trims an MP3's padding itself only if the tag names LAME. The fixture's names FFmpeg's
 /// encoder, so both routes must give the same samples: none trimmed twice, none left behind.
 @Test func trimsMP3PaddingWhicheverEncoderRecordedIt() async throws {

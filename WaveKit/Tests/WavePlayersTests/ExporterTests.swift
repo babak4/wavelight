@@ -45,6 +45,20 @@ import WaveTestSupport
         #expect(values.count > 10)
     }
 
+    /// With something to credit, the picture and the silence run on for it.
+    @Test(arguments: [(SceneSettings(), 3), (SceneSettings(title: "Slow Meridian"), 8)] as [(SceneSettings, Double)])
+    func runsOnAfterTheSong(settings: SceneSettings, tail: Double) async throws {
+        let bench = try await Bench(.sequence(seconds: 2))
+        try await Exporter().export(song: bench.song, score: busyScore(duration: 2), settings: settings,
+                                    size: .preview, to: bench.out) { _ in }
+
+        let asset = AVURLAsset(url: bench.out)
+        for kind in [AVMediaType.video, .audio] {
+            let track = try #require(try await asset.loadTracks(withMediaType: kind).first)
+            #expect(abs(try await track.load(.timeRange).duration.seconds - (2 + tail)) < 0.05, "\(kind.rawValue)")
+        }
+    }
+
     /// A click is heard as a hit, and a hit is drawn as a pale ripple that starts as a spot of light. So the light
     /// belonging to a click is the greatest jump in brightness, from one frame to the next, where its ripple is.
     @Test func staysInSync() async throws {

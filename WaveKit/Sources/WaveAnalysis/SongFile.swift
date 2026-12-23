@@ -24,6 +24,8 @@ public struct SongFile: Sendable {
     public let duration: Double
     /// The file's title tag, else the file name without its extension.
     public let title: String
+    /// The file's album tag, or nil if it has none or a blank one.
+    public let album: String?
 
     /// Reads through the whole file once, to measure it and to check that it can be heard.
     public init(url: URL) async throws {
@@ -48,8 +50,10 @@ public struct SongFile: Sendable {
 
         self.url = url
         self.duration = duration
-        let tag = await titleTag(of: asset, at: url)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.title = tag.flatMap { $0.isEmpty ? nil : $0 } ?? url.deletingPathExtension().lastPathComponent
+        let title = await tag(.commonIdentifierTitle, orInfo: kAFInfoDictionary_Title, of: asset, at: url)
+        self.title = title ?? url.deletingPathExtension().lastPathComponent
+        album = await tag(.commonIdentifierAlbumName, orInfo: kAFInfoDictionary_Album, orInWav: "IPRD",
+                          of: asset, at: url)
     }
 
     /// The song as mono 48 kHz samples, in blocks that each start `seconds - overlap` after the one before.
@@ -236,13 +240,23 @@ private func withAudioFile<Result>(_ url: URL, _ body: (AudioFileID) -> Result?)
     return body(file)
 }
 
-/// AVFoundation finds the title in MP3 and M4A files, but not in WAV files and not in every AIFF.
-private func titleTag(of asset: AVURLAsset, at url: URL) async -> String? {
+/// A tag of a file, trimmed, or nil if it has none or a blank one.
+private func tag(_ identifier: AVMetadataIdentifier, orInfo key: String, orInWav entry: String? = nil,
+                 of asset: AVURLAsset, at url: URL) async -> String? {
+    var written = await writtenTag(identifier, orInfo: key, of: asset, at: url)
+    if written == nil, let entry { written = wavInfo(entry, of: url) }
+    let found = written?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return found.flatMap { $0.isEmpty ? nil : $0 }
+}
+
+/// AVFoundation finds tags in MP3 and M4A files, but not in WAV files and not in every AIFF: for those, Core Audio
+/// is asked, by another name.
+private func writtenTag(_ identifier: AVMetadataIdentifier, orInfo key: String,
+                        of asset: AVURLAsset, at url: URL) async -> String? {
     if let metadata = try? await asset.load(.commonMetadata),
-       let item = AVMetadataItem.metadataItems(from: metadata,
-                                               filteredByIdentifier: .commonIdentifierTitle).first,
-       let title = try? await item.load(.stringValue) {
-        return title
+       let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier).first,
+       let value = try? await item.load(.stringValue) {
+        return value
     }
     let info: String? = withAudioFile(url) { file in
         var dictionary: Unmanaged<CFDictionary>?
@@ -250,16 +264,50 @@ private func titleTag(of asset: AVURLAsset, at url: URL) async -> String? {
         guard AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &dictionary) == noErr,
               let entries = dictionary?.takeRetainedValue() as? [String: Any]
         else { return nil }
-        return entries[kAFInfoDictionary_Title] as? String
+        return entries[key] as? String
     }
-    guard let title = info else { return nil }
+    guard let value = info else { return nil }
     // Core Audio takes these tags to be in an old single-byte encoding, but most programs now write UTF-8.
     for encoding in [String.Encoding.windowsCP1252, .isoLatin1] {
-        if let bytes = title.data(using: encoding), let repaired = String(data: bytes, encoding: .utf8) {
+        if let bytes = value.data(using: encoding), let repaired = String(data: bytes, encoding: .utf8) {
             return repaired
         }
     }
-    return title
+    return value
+}
+
+/// A text from a WAV file's list of information, for what Core Audio leaves there: the album, for one.
+private func wavInfo(_ name: String, of url: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    func read(_ count: Int) -> [UInt8]? {
+        guard let data = try? handle.read(upToCount: count), data.count == count else { return nil }
+        return [UInt8](data)
+    }
+    /// The name and length of the chunk starting here, and where the one after it starts.
+    func chunk() -> (name: String, length: Int, next: UInt64)? {
+        guard let header = read(8), let start = try? handle.offset() else { return nil }
+        let length = header[4...].reversed().reduce(0) { $0 << 8 | Int($1) }
+        // A chunk of an odd length is followed by a byte of padding.
+        return (String(decoding: header[..<4], as: UTF8.self), length, start + UInt64(length + length % 2))
+    }
+
+    guard chunk()?.name == "RIFF", read(4) == Array("WAVE".utf8) else { return nil }
+    while let outer = chunk() {
+        if outer.name == "LIST", read(4) == Array("INFO".utf8) {
+            while let offset = try? handle.offset(), offset < outer.next, let entry = chunk() {
+                if entry.name == name {
+                    guard let bytes = read(min(entry.length, 4_096)) else { return nil }
+                    let text = bytes.prefix { $0 != 0 }
+                    // Most programs now write UTF-8; older ones an old single-byte encoding.
+                    return String(bytes: text, encoding: .utf8) ?? String(bytes: text, encoding: .windowsCP1252)
+                }
+                guard (try? handle.seek(toOffset: entry.next)) != nil else { return nil }
+            }
+        }
+        guard (try? handle.seek(toOffset: outer.next)) != nil else { return nil }
+    }
+    return nil
 }
 
 /// The encoder padding, in frames, that reading an MP3 would still return at its start and end.
