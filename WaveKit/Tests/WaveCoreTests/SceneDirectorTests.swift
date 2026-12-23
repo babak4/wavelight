@@ -3,17 +3,37 @@ import WaveCore
 import simd
 
 @Suite struct SceneDirectorTests {
-    @Test func pitchSetsPlaceAndColour() {
-        let low = drops(SceneDirector(score: Score(duration: 40, notes: (1...30).map { note(Double($0), pitch: 34) }),
-                                      settings: SceneSettings()))
-        let high = drops(SceneDirector(score: Score(duration: 40, notes: (1...30).map { note(Double($0), pitch: 92) }),
-                                       settings: SceneSettings()))
+    @Test func notesFillTheWidth() {
+        // Unevenly spaced pitches, in a narrow range.
+        let pitches: [Double] = [50, 51, 55, 62, 63]
+        let notes = (0..<200).map { note(1 + Double($0) / 4, pitch: pitches[$0 % 5]) }
+        let shown = drops(SceneDirector(score: Score(duration: 60, notes: notes), settings: SceneSettings()))
+        #expect(shown.count == 200)
+        for (index, drop) in shown.enumerated() {
+            let column = Double(index % 5)
+            #expect(drop.x > 0.03 + 0.94 * column / 5 && drop.x < 0.03 + 0.94 * (column + 1) / 5)
+        }
+        let low = shown[0].colour, high = shown[4].colour
+        #expect(low.x > low.y && low.x > low.z)
+        #expect(high.x < high.y && high.x < high.z)
+    }
 
-        #expect(low.count == 30 && high.count == 30)
-        #expect(low.allSatisfy { $0.isInk && $0.x < 0.15 })
-        #expect(low.allSatisfy { $0.colour.x > $0.colour.y && $0.colour.x > $0.colour.z })
-        #expect(high.allSatisfy { $0.isInk && $0.x > 0.85 })
-        #expect(high.allSatisfy { $0.colour.x < $0.colour.y && $0.colour.x < $0.colour.z })
+    @Test func aSingleNoteUsesTheWholeWidth() {
+        let notes = (1...100).map { note(Double($0)) }
+        let shown = drops(SceneDirector(score: Score(duration: 110, notes: notes), settings: SceneSettings()))
+        #expect(shown.map(\.x).min()! < 0.25 && shown.map(\.x).max()! > 0.75)
+        #expect(Set(shown.map(\.colour)).count == 1)
+    }
+
+    @Test func crowdedOutNotesLeaveNoGap() {
+        // 40 is always the weakest in a second that is already full.
+        let notes = (0..<20).flatMap { second -> [NoteEvent] in
+            let start = Double(second)
+            let full = (0..<12).map { note(start + Double($0) / 13, pitch: $0 % 2 == 0 ? 60 : 70) }
+            return full + [note(start + 0.95, pitch: 40, strength: 0.1)]
+        }
+        let shown = drops(SceneDirector(score: Score(duration: 21, notes: notes), settings: SceneSettings()))
+        #expect(shown.map(\.x).min()! < 0.25)
     }
 
     @Test func limitsCrowding() {

@@ -104,8 +104,8 @@ public struct SceneDirector: Sendable {
 
         let seed = Self.seed(of: score)
         var drops = [[Drop]](repeating: [], count: frameCount)
-        Self.add(Self.noteDrops(score, noteDetail: settings.noteDetail, seed: seed), to: &drops)
-        Self.add(Self.hitDrops(score, seed: seed &+ 1), to: &drops)
+        Self.addNoteDrops(score, noteDetail: settings.noteDetail, seed: seed, to: &drops)
+        Self.addHitDrops(score, seed: seed &+ 1, to: &drops)
         self.drops = drops
         (lightning, lightningPlaces) = Self.lightning(score, frameCount: frameCount, seed: seed &+ 2)
         (padLevels, padRatios, loudness) = Self.curves(score, frameCount: frameCount)
@@ -147,40 +147,48 @@ public struct SceneDirector: Sendable {
 // MARK: - Drops
 
 private extension SceneDirector {
-    /// A drop that may be shown, if there is room for it.
-    struct Candidate {
+    /// Something that may make a drop, if there is room for it.
+    struct Candidate<Sound> {
         let frame: Int
         let strength: Float
-        let drop: Drop
+        let sound: Sound
     }
 
-    static func noteDrops(_ score: Score, noteDetail: Double, seed: UInt64) -> [Candidate] {
+    /// Notes: ink, each in the column of its pitch.
+    static func addNoteDrops(_ score: Score, noteDetail: Double, seed: UInt64, to drops: inout [[Drop]]) {
         var random = SeededRandom(seed: seed)
-        return score.notes.compactMap { note in
+        let clear = score.notes.compactMap { note -> Candidate<(note: NoteEvent, jitter: Double, depth: Double)>? in
             // Drawn for hidden notes too, so that showing more of them does not move the others.
             let jitter = random.next() - 0.5
             let depth = 0.14 + 0.74 * random.next()
             guard Double(note.clarity) >= 1 - noteDetail else { return nil }
+            return Candidate(frame: frame(at: note.time), strength: note.strength, sound: (note, jitter, depth))
+        }
+        let shown = chosen(clear, frameCount: drops.count)
+        // Only of what is shown, so that no column is left with nothing to fill it.
+        let columns = NoteColumns(pitches: shown.map(\.sound.note.pitch))
 
-            let pitch = min(max((note.pitch - 34) / 58, 0), 1)
+        for candidate in shown {
+            let (note, jitter, depth) = candidate.sound
+            let column = columns.column(of: note.pitch)
             // Low notes and long ones spread wider, as in the mockup.
             let isLow = note.pitch < 55, isLong = note.duration >= 0.8
-            let drop = Drop(
-                x: min(max(0.08 + 0.84 * pitch + 0.08 * jitter, 0), 1),
+            drops[candidate.frame].append(Drop(
+                // Within the middle of the column, so that it is clear whose it is.
+                x: 0.03 + 0.94 * (Double(column) + 0.5 + 0.7 * jitter) / Double(columns.count),
                 distance: 1 - depth,
                 radius: (isLow || isLong ? 0.046 : 0.03) * (0.6 + 0.6 * note.strength),
                 amount: (isLow ? 2.4 : 3) * (0.4 + 0.6 * note.strength),
-                colour: colour(Float(pitch)),
+                colour: colour(columns.count > 1 ? Float(column) / Float(columns.count - 1) : 0.5),
                 isInk: true
-            )
-            return Candidate(frame: frame(at: note.time), strength: note.strength, drop: drop)
+            ))
         }
     }
 
     /// Snares, hats and the like: small pale ripples anywhere across the water.
-    static func hitDrops(_ score: Score, seed: UInt64) -> [Candidate] {
+    static func addHitDrops(_ score: Score, seed: UInt64, to drops: inout [[Drop]]) {
         var random = SeededRandom(seed: seed)
-        return score.hits.map { hit in
+        let ripples = score.hits.map { hit in
             let x = 0.05 + 0.9 * random.next()
             let depth = 0.14 + 0.74 * random.next()
             let drop = Drop(
@@ -191,22 +199,25 @@ private extension SceneDirector {
                 colour: SIMD3(0.72, 0.82, 1),
                 isInk: false
             )
-            return Candidate(frame: frame(at: hit.time), strength: hit.strength, drop: drop)
+            return Candidate(frame: frame(at: hit.time), strength: hit.strength, sound: drop)
+        }
+        for candidate in chosen(ripples, frameCount: drops.count) {
+            drops[candidate.frame].append(candidate.sound)
         }
     }
 
-    /// Adds candidates to their frames, strongest first, passing over any that would make more than
-    /// `dropsPerSecond` of them in some second.
-    static func add(_ candidates: [Candidate], to drops: inout [[Drop]]) {
-        var taken = [Int](repeating: 0, count: drops.count)
+    /// Those there is room for, strongest first: any that would make more than `dropsPerSecond` of them in some
+    /// second are passed over. Any from past the last frame are put on it.
+    static func chosen<Sound>(_ candidates: [Candidate<Sound>], frameCount: Int) -> [Candidate<Sound>] {
+        var taken = [Int](repeating: 0, count: frameCount)
         let strongestFirst = candidates.sorted {
             $0.strength != $1.strength ? $0.strength > $1.strength : $0.frame < $1.frame
         }
-        for candidate in strongestFirst {
-            let frame = min(candidate.frame, drops.count - 1)
-            guard fullestSecond(holding: frame, in: taken) < dropsPerSecond else { continue }
+        return strongestFirst.compactMap { candidate in
+            let frame = min(candidate.frame, frameCount - 1)
+            guard fullestSecond(holding: frame, in: taken) < dropsPerSecond else { return nil }
             taken[frame] += 1
-            drops[frame].append(candidate.drop)
+            return Candidate(frame: frame, strength: candidate.strength, sound: candidate.sound)
         }
     }
 
