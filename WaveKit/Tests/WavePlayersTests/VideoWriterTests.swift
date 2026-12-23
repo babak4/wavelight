@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 import Testing
-import WavePlayers
+@testable import WavePlayers
 import WaveTestSupport
 
 @Test func videoKeepsTime() async throws {
@@ -98,9 +98,109 @@ import WaveTestSupport
         == ["clicks.mp4", "clicks.wav"])
 }
 
+@Test func videoReplacesAnOlderFile() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let wav = folder.appending(path: "clicks.wav"), out = folder.appending(path: "clicks.mp4")
+    try TestSong.clicks(every: 1, count: 1).write(to: wav)
+    try Data("an earlier export".utf8).write(to: out)
+
+    let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0)
+    for frame in 0..<60 {
+        try await writer.append(picture(.preview, grey: 128), frame: frame)
+    }
+    #expect(try Data(contentsOf: out) == Data("an earlier export".utf8))
+    try await writer.finish()
+
+    #expect(abs(try await AVURLAsset(url: out).load(.duration).seconds - 1) < 0.05)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        == ["clicks.mp4", "clicks.wav"])
+}
+
+/// By whatever name the song goes: its own, one in other capitals, or a link to it.
+@Test func videoNeverReplacesItsSong() throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let wav = folder.appending(path: "song.wav"), link = folder.appending(path: "link.mp4")
+    try TestSong.clicks(every: 1, count: 1).write(to: wav)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: wav)
+    let before = try Data(contentsOf: wav)
+
+    var destinations = [wav, link]
+    let capitals = folder.appending(path: "SONG.WAV")
+    // Only where the disk takes the two names to be one file, as Macs' own do.
+    if FileManager.default.fileExists(atPath: capitals.path) { destinations.append(capitals) }
+    for destination in destinations {
+        #expect(throws: ExportError.self, "\(destination.lastPathComponent)") {
+            try VideoWriter(to: destination, size: .preview, song: wav, tail: 0)
+        }
+        // And the same with the link as the song.
+        #expect(throws: ExportError.self, "\(destination.lastPathComponent)") {
+            try VideoWriter(to: destination, size: .preview, song: link, tail: 0)
+        }
+    }
+    #expect(try Data(contentsOf: wav) == before)
+}
+
+@Test func videoCleansUpWhenItCannotStart() throws {
+    let folder = try temporaryFolder(), work = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    defer { try? FileManager.default.removeItem(at: work) }
+    let wav = folder.appending(path: "clicks.wav")
+    try TestSong.clicks(every: 1, count: 1).write(to: wav)
+
+    // No file can have so long a name.
+    let out = folder.appending(path: String(repeating: "x", count: 300) + ".mp4")
+    #expect(throws: (any Error).self) {
+        try VideoWriter(to: out, size: .preview, song: wav, tail: 0, workingIn: work)
+    }
+    #expect(!FileManager.default.fileExists(atPath: work.path))
+}
+
+@Test func videoIn4KIsHEVC() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let wav = folder.appending(path: "clicks.wav"), out = folder.appending(path: "clicks.mp4")
+    try TestSong.clicks(every: 1, count: 1).write(to: wav)
+
+    let writer = try VideoWriter(to: out, size: .uhd, song: wav, tail: 0)
+    for frame in 0..<6 {
+        try await writer.append(picture(.uhd, grey: 128), frame: frame)
+    }
+    try await writer.finish()
+
+    let video = try #require(try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first)
+    #expect(try await video.load(.naturalSize) == CGSize(width: 3840, height: 2160))
+    #expect(try await video.load(.nominalFrameRate) == 60)
+    let picture = try #require(try await video.load(.formatDescriptions).first)
+    #expect(picture.mediaSubType == .hevc)
+    #expect(picture.extensions[.colorPrimaries] == .colorPrimaries(.itu_R_709_2))
+    #expect(picture.extensions[.transferFunction] == .transferFunction(.itu_R_709_2))
+    #expect(picture.extensions[.yCbCrMatrix] == .yCbCrMatrix(.itu_R_709_2))
+}
+
+@Test(.timeLimit(.minutes(1))) func videoStopsWhenItsTaskIsCancelled() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let wav = folder.appending(path: "clicks.wav"), out = folder.appending(path: "clicks.mp4")
+    try TestSong.clicks(every: 1, count: 1).write(to: wav)
+
+    let task = Task {
+        let writer = try VideoWriter(to: out, size: .preview, song: wav, tail: 0)
+        for frame in 0..<120 {
+            if frame == 60 { withUnsafeCurrentTask { $0?.cancel() } }
+            try await writer.append(picture(.preview, grey: 0), frame: frame)
+            #expect(frame < 60)
+        }
+        try await writer.finish()
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["clicks.wav"])
+}
+
 // MARK: -
 
-private func temporaryFolder() throws -> URL {
+func temporaryFolder() throws -> URL {
     let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     return folder
@@ -117,8 +217,8 @@ private func picture(_ size: VideoSize, grey: UInt8) throws -> CVPixelBuffer {
     return made
 }
 
-private func decoded(_ url: URL, _ type: AVMediaType, as settings: [String: Any],
-                     _ body: (CMSampleBuffer) throws -> Void) async throws {
+func decoded(_ url: URL, _ type: AVMediaType, as settings: [String: Any],
+             _ body: (CMSampleBuffer) throws -> Void) async throws {
     let asset = AVURLAsset(url: url)
     let track = try #require(try await asset.loadTracks(withMediaType: type).first)
     let reader = try AVAssetReader(asset: asset)
@@ -143,7 +243,7 @@ private func whiteFrameTimes(in url: URL) async throws -> [Double] {
 }
 
 /// The left channel, each sample with the time it is played at.
-private func sound(of url: URL) async throws -> [(time: Double, value: Float)] {
+func sound(of url: URL) async throws -> [(time: Double, value: Float)] {
     var samples: [(time: Double, value: Float)] = []
     let settings: [String: Any] = [
         AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
@@ -162,7 +262,7 @@ private func sound(of url: URL) async throws -> [(time: Double, value: Float)] {
 }
 
 /// Where each burst of loud sound begins.
-private func loudTimes(in samples: [(time: Double, value: Float)]) -> [Double] {
+func loudTimes(in samples: [(time: Double, value: Float)]) -> [Double] {
     var times: [Double] = []
     for sample in samples where abs(sample.value) > 0.3 && sample.time - (times.last ?? -1) > 0.5 {
         times.append(sample.time)

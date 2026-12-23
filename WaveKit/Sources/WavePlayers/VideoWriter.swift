@@ -29,6 +29,11 @@ public enum VideoSize: Sendable {
         }
     }
 
+    /// About how many bytes a video of so many seconds takes up, with its sound.
+    func fileSize(seconds: Double) -> Int64 {
+        Int64((Double(bitRate + soundBitRate) / 8 * seconds).rounded(.up))
+    }
+
     fileprivate var settings: [String: Any] {
         var compression: [String: Any] = [
             AVVideoAverageBitRateKey: bitRate, AVVideoExpectedSourceFrameRateKey: framesPerSecond,
@@ -49,6 +54,7 @@ public enum VideoSize: Sendable {
 }
 
 private let sampleRate = 48_000
+private let soundBitRate = 320_000
 
 /// Writes pictures and a song's sound to an MP4 file, at 60 frames a second. Frame *n* is shown at song
 /// time *n*/60. The file appears at its destination only when `finish` succeeds. Used by one task at a time.
@@ -67,42 +73,54 @@ public final class VideoWriter: @unchecked Sendable {
     /// The number after the last frame written.
     private var frames = 0
 
-    /// `tail` is the seconds of silence after the song.
-    public init(to destination: URL, size: VideoSize, song: URL, tail: Double) throws {
-        self.destination = destination
-        self.song = try SongReader(url: song, channels: 2)
-        tailLeft = Int((tail * Double(sampleRate)).rounded())
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
-                                         channels: 2, interleaved: true)
-        else { throw CocoaError(.fileWriteUnknown) }
-        sound = format.formatDescription
-
+    /// `tail` is the seconds of silence after the song. The destination may not be the song itself.
+    public convenience init(to destination: URL, size: VideoSize, song: URL, tail: Double) throws {
+        guard !isSameFile(destination, song) else {
+            throw ExportError.failed("The video cannot take the place of the song it is made from.")
+        }
         // A folder on the destination's disk, so that the finished file can be moved there in one step.
         let folder = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                                  appropriateFor: destination, create: true)
+        try self.init(to: destination, size: size, song: song, tail: tail, workingIn: folder)
+    }
+
+    /// Writes in `folder`, which it removes in the end, whatever happens.
+    init(to destination: URL, size: VideoSize, song: URL, tail: Double, workingIn folder: URL) throws {
+        self.destination = destination
         temporary = folder.appending(path: destination.lastPathComponent)
-        writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
+        do {
+            self.song = try SongReader(url: song, channels: 2)
+            writer = try AVAssetWriter(outputURL: temporary, fileType: .mp4)
+        } catch {
+            // `deinit` does not run for a writer that was never complete.
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
+        tailLeft = Int((tail * Double(sampleRate)).rounded())
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(sampleRate),
+                                         channels: 2, interleaved: true)
+        else { preconditionFailure("48 kHz stereo is always a format") }
+        sound = format.formatDescription
         video = AVAssetWriterInput(mediaType: .video, outputSettings: size.settings)
         audio = AVAssetWriterInput(mediaType: .audio, outputSettings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: sampleRate, AVNumberOfChannelsKey: 2,
-            AVEncoderBitRateKey: 320_000,
+            AVEncoderBitRateKey: soundBitRate,
         ])
         video.expectsMediaDataInRealTime = false
         audio.expectsMediaDataInRealTime = false
         pictures = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: nil)
         writer.add(video)
         writer.add(audio)
-        guard writer.startWriting() else {
-            try? FileManager.default.removeItem(at: folder)
-            throw failure
-        }
+        // From here on `deinit` removes the folder.
+        guard writer.startWriting() else { throw failure }
         writer.startSession(atSourceTime: .zero)
     }
 
     deinit { cancel() }
 
     /// Adds the picture for one frame. Frames must come in order, and the buffer must not be changed
-    /// afterwards, as it is encoded later.
+    /// afterwards, as it is encoded later. Its colours are converted to the video's from those that its
+    /// attachments name. With none, its values are taken to be Rec. 709 already.
     public func append(_ buffer: CVPixelBuffer, frame: Int) async throws {
         // The file interleaves the two, so the sound is kept a second ahead of the pictures.
         let ahead = (frame / framesPerSecond + 1) * sampleRate
@@ -131,6 +149,8 @@ public final class VideoWriter: @unchecked Sendable {
         // Trims any sound that outlasts the pictures.
         writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(framesPerSecond)))
         await writer.finishWriting()
+        // The last moment to give up: after this the file is in its place.
+        try Task.checkCancellation()
         guard writer.status == .completed else { throw failure }
         if FileManager.default.fileExists(atPath: destination.path) {
             _ = try FileManager.default.replaceItemAt(destination, withItemAt: temporary)
@@ -184,4 +204,15 @@ public final class VideoWriter: @unchecked Sendable {
         guard let buffer else { throw CocoaError(.fileWriteUnknown) }
         return buffer
     }
+}
+
+/// Whether two locations lead to one file on disk, whatever they are called and through whatever links.
+private func isSameFile(_ first: URL, _ second: URL) -> Bool {
+    func identity(_ url: URL) -> (any NSObjectProtocol)? {
+        // Made afresh, as a URL remembers what it was last told about its file.
+        let url = URL(filePath: url.resolvingSymlinksInPath().path)
+        return try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+    }
+    guard let first = identity(first), let second = identity(second) else { return false }
+    return first.isEqual(second)
 }

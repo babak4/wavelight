@@ -20,8 +20,10 @@ let package = Package(
         // The shaders are copied as text, not compiled: they are compiled at launch.
         .target(name: "WaveScene", dependencies: ["WaveCore"], resources: [.copy("Shaders"), .copy("Fonts")]),
         .testTarget(name: "WaveSceneTests", dependencies: ["WaveScene", "WaveCore"]),
-        .target(name: "WavePlayers", dependencies: ["WaveAnalysis", "WaveCore"]),
-        .testTarget(name: "WavePlayersTests", dependencies: ["WavePlayers", "WaveTestSupport"]),
+        .target(name: "WavePlayers", dependencies: ["WaveAnalysis", "WaveCore", "WaveScene"]),
+        .testTarget(name: "WavePlayersTests", dependencies: [
+            "WavePlayers", "WaveAnalysis", "WaveCore", "WaveScene", "WaveTestSupport",
+        ]),
         .executableTarget(name: "wave-preview", dependencies: ["WaveAnalysis", "WaveCore", "WavePlayers"]),
         .target(name: "WaveTestSupport", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveTestSupportTests", dependencies: ["WaveTestSupport"]),
