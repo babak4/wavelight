@@ -101,6 +101,46 @@ import WaveCore
         #expect(drawn.inkedColumns.count == drawn.inkedColumns.last! - drawn.inkedColumns.first! + 1)
     }
 
+    // MARK: - Failures
+
+    @Test func reportsNamesThatCannotBeDrawn() throws {
+        let stage = try Stage()
+        let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name")
+        let other = SceneSettings(title: "Other", artist: "Someone Else")
+        let state = FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 1)
+        let bare = stage.show(state, text: SceneSettings())
+        let named = stage.show(state, text: settings)
+        #expect(stage.renderer.failure == nil)
+
+        stage.renderer.makeTextBuffer = { _ in nil }
+        // Blank text needs no drawing, so nothing fails.
+        stage.renderer.updateText(settings: SceneSettings())
+        #expect(stage.renderer.failure == nil)
+        stage.renderer.updateText(settings: other)
+        #expect(stage.renderer.failure != nil)
+        // They are left out, and the names before them do not stay.
+        #expect(stage.picture() == bare)
+
+        // The same names are tried again, not taken as drawn. The failure is kept until `prepare`.
+        stage.renderer.makeTextBuffer = { $0.makeCommandBuffer() }
+        stage.renderer.updateText(settings: other)
+        #expect(stage.picture() != bare)
+        stage.renderer.updateText(settings: settings)
+        #expect(stage.picture() == named)
+        #expect(stage.renderer.failure != nil)
+        _ = stage.show(state)
+        #expect(stage.renderer.failure == nil)
+    }
+
+    /// `prepare` forgets the failures before it, but not its own.
+    @Test func prepareReportsNamesThatCannotBeDrawn() throws {
+        let stage = try Stage()
+        stage.renderer.makeTextBuffer = { _ in nil }
+        stage.play(Score(duration: 10), settings: SceneSettings(title: "Slow Meridian"), to: 0)
+
+        #expect(stage.renderer.failure != nil)
+    }
+
     // MARK: - In the picture
 
     @Test func titleCrossesFromRightToLeft() throws {

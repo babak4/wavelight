@@ -22,7 +22,8 @@ public final class SceneRenderer {
     public let commandQueue: MTLCommandQueue
 
     /// The first thing to go wrong on the GPU, or in giving it work, since the last `prepare`. The pictures from
-    /// then on cannot be trusted.
+    /// then on cannot be trusted. That includes drawing the title and artist name: one that fails is left out,
+    /// and tried again at the next `updateText` or `prepare`.
     ///
     /// The GPU reports a failure only when it reaches the work. Once a command buffer given to `draw` has
     /// completed, this covers that picture and every step before it.
@@ -51,6 +52,7 @@ public final class SceneRenderer {
     private var failures = FailureLog()
     /// Replaced in tests, to fail.
     var makeStepBuffer: (MTLCommandQueue) -> MTLCommandBuffer? = { $0.makeCommandBuffer() }
+    var makeTextBuffer: (MTLCommandQueue) -> MTLCommandBuffer? = { $0.makeCommandBuffer() }
 
     public init(device: MTLDevice) throws {
         guard let commandQueue = device.makeCommandQueue() else { throw SceneError.noCommandQueue }
@@ -87,8 +89,18 @@ public final class SceneRenderer {
     /// it is. Other settings need `prepare`.
     public func updateText(settings: SceneSettings) {
         let device = commandQueue.device
-        title.set(settings.title, font: settings.fontName, device: device)
-        artist.set(settings.artist, font: settings.fontName, device: device)
+        let buffer = { self.makeTextBuffer(self.commandQueue) }
+        // Each on its own, so that one that fails does not stop the other.
+        do {
+            try title.set(settings.title, font: settings.fontName, device: device, makeBuffer: buffer)
+        } catch {
+            failures.note(error)
+        }
+        do {
+            try artist.set(settings.artist, font: settings.fontName, device: device, makeBuffer: buffer)
+        } catch {
+            failures.note(error)
+        }
         director?.updateText(settings: settings)
         if let director { states = director.state }
     }

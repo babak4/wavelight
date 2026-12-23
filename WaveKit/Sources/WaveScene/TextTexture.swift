@@ -4,15 +4,20 @@ import Metal
 
 /// The fonts that come with the app, for the title and artist name.
 public enum SceneFonts {
-    /// Their names, as kept in `SceneSettings.fontName`, with the one to start with first.
-    public static let bundled = ["Jost-Light", "Michroma-Regular", "CormorantGaramond-Regular", "PoiretOne-Regular"]
+    /// The one to start with first.
+    private static let fonts = [
+        (name: "Jost-Light", displayName: "Jost", file: "Jost"),
+        (name: "Michroma-Regular", displayName: "Michroma", file: "Michroma-Regular"),
+        (name: "CormorantGaramond-Regular", displayName: "Cormorant Garamond", file: "CormorantGaramond"),
+        (name: "PoiretOne-Regular", displayName: "Poiret One", file: "PoiretOne-Regular"),
+    ]
 
-    private static let displayNames = ["Jost", "Michroma", "Cormorant Garamond", "Poiret One"]
-    private static let files = ["Jost", "Michroma-Regular", "CormorantGaramond", "PoiretOne-Regular"]
+    /// Their names, as kept in `SceneSettings.fontName`, with the one to start with first.
+    public static let bundled = fonts.map(\.name)
 
     /// What to call a font in a list: a bundled font by its family, any other as it is named.
     public static func displayName(of font: String) -> String {
-        bundled.firstIndex(of: font).map { displayNames[$0] } ?? font
+        fonts.first { $0.name == font }?.displayName ?? font
     }
 
     /// Makes the bundled fonts known to this process, so that they can be used by name. Once is enough, and
@@ -23,7 +28,9 @@ public enum SceneFonts {
 
     private static let registration: Void = {
         // A font that is already installed fails to register, and the installed one serves.
-        for file in files.compactMap(url) { CTFontManagerRegisterFontsForURL(file as CFURL, .process, nil) }
+        for url in fonts.compactMap({ url(of: $0.file) }) {
+            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        }
     }()
 
     private static func url(of file: String) -> URL? {
@@ -34,22 +41,24 @@ public enum SceneFonts {
     static func font(named name: String, size: CGFloat) -> CTFont {
         register()
         // Jost Light is one weight of a variable font, which has no font of that name.
-        if name != bundled[0] {
+        if name != fonts[0].name {
             let font = CTFontCreateWithName(name as CFString, size, nil)
             // For a name it does not know, CoreText gives another font instead.
             if CTFontCopyPostScriptName(font) as String == name { return font }
         }
-        return jostLight(size: size)
+        guard let jostLight else { return CTFontCreateWithName("Jost-Regular" as CFString, size, nil) }
+        return CTFontCreateWithFontDescriptor(jostLight, size, nil)
     }
 
-    private static func jostLight(size: CGFloat) -> CTFont {
-        // From the file itself, as an installed Jost may be another version or not variable.
-        guard let file = url(of: files[0]), let data = try? Data(contentsOf: file),
+    /// Read from the file itself, as an installed Jost may be another version or not variable. A descriptor
+    /// never changes, and Core Text's may be used from any thread.
+    private nonisolated(unsafe) static let jostLight: CTFontDescriptor? = {
+        guard let file = url(of: fonts[0].file), let data = try? Data(contentsOf: file),
               let jost = CTFontManagerCreateFontDescriptorFromData(data as CFData)
-        else { return CTFontCreateWithName("Jost-Regular" as CFString, size, nil) }
+        else { return nil }
         let weightAxis = 0x7767_6874 as CFNumber // "wght"
-        return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithVariation(jost, weightAxis, 300), size, nil)
-    }
+        return CTFontDescriptorCreateCopyWithVariation(jost, weightAxis, 300)
+    }()
 }
 
 // MARK: - Drawing
@@ -68,13 +77,22 @@ func letterSpacing(for text: String) -> CGFloat {
 /// The proportions are the mockup's: the letters are 170/256 of the height of the box, or smaller so that a
 /// long or tall line fits.
 func textTexture(_ text: String, font: String, device: MTLDevice) -> MTLTexture? {
+    try? makeTextTexture(text, font: font, device: device) { device.makeCommandQueue()?.makeCommandBuffer() }
+}
+
+/// As `textTexture`, but nil only for blank text: it throws if the Mac cannot make the texture.
+/// - Parameter makeBuffer: Gives the command buffer in which the GPU makes the mip levels.
+func makeTextTexture(
+    _ text: String, font: String, device: MTLDevice, makeBuffer: () -> MTLCommandBuffer?
+) throws -> MTLTexture? {
     // Sharp on a 4K picture.
     let width = 4096, height = 512
     let line = text.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-    guard !line.isEmpty, let context = CGContext(
+    guard !line.isEmpty else { return nil }
+    guard let context = CGContext(
         data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-    ) else { return nil }
+    ) else { throw SceneError.noTexture }
     // So that letters are the same shape wherever they fall.
     context.setShouldSmoothFonts(false)
     context.setShouldSubpixelPositionFonts(true)
@@ -86,15 +104,18 @@ func textTexture(_ text: String, font: String, device: MTLDevice) -> MTLTexture?
         pixelFormat: .r8Unorm, width: width, height: height, mipmapped: true
     )
     descriptor.storageMode = .shared
-    guard let pixels = context.data, let texture = device.makeTexture(descriptor: descriptor),
-          let buffer = device.makeCommandQueue()?.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder()
-    else { return nil }
+    guard let pixels = context.data, let texture = device.makeTexture(descriptor: descriptor) else {
+        throw SceneError.noTexture
+    }
+    guard let buffer = makeBuffer() else { throw SceneError.noCommandBuffer }
+    guard let blit = buffer.makeBlitCommandEncoder() else { throw SceneError.noEncoder }
     texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: pixels, bytesPerRow: width)
     blit.generateMipmaps(for: texture)
     blit.endEncoding()
     buffer.commit()
     buffer.waitUntilCompleted()
-    return buffer.error == nil ? texture : nil
+    if let error = buffer.error { throw error }
+    return texture
 }
 
 /// Draws a line of text in the middle of the context, as large as the mockup has it or as fits.
@@ -144,14 +165,19 @@ private func drawLine(_ text: String, font: String, in context: CGContext) {
     }
 }
 
-/// A line of text as a texture, drawn again only when the text or font changes.
+/// A line of text as a texture, drawn again only when the text or font changes, or after drawing it failed.
 struct TextLine {
-    private var text = "", font = ""
+    /// What `texture` shows, or nil until something has been drawn without failing.
+    private var drawn: (text: String, font: String)?
     private(set) var texture: MTLTexture?
 
-    mutating func set(_ text: String, font: String, device: MTLDevice) {
-        guard text != self.text || font != self.font else { return }
-        (self.text, self.font) = (text, font)
-        texture = textTexture(text, font: font, device: device)
+    mutating func set(
+        _ text: String, font: String, device: MTLDevice, makeBuffer: () -> MTLCommandBuffer?
+    ) throws {
+        if let drawn, drawn == (text, font) { return }
+        // So that after a failure no earlier text is left showing.
+        (drawn, texture) = (nil, nil)
+        texture = try makeTextTexture(text, font: font, device: device, makeBuffer: makeBuffer)
+        drawn = (text, font)
     }
 }
