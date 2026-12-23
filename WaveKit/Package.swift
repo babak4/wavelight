@@ -7,6 +7,8 @@ let package = Package(
     products: [
         .library(name: "WaveCore", targets: ["WaveCore"]),
         .library(name: "WaveAnalysis", targets: ["WaveAnalysis"]),
+        .library(name: "WavePlayers", targets: ["WavePlayers"]),
+        .executable(name: "wave-preview", targets: ["wave-preview"]),
     ],
     targets: [
         .target(name: "WaveCore"),
@@ -14,6 +16,9 @@ let package = Package(
         .target(name: "WaveAnalysis", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveAnalysisTests", dependencies: ["WaveAnalysis", "WaveTestSupport"],
                     resources: [.copy("Fixtures")]),
+        .target(name: "WavePlayers", dependencies: ["WaveAnalysis", "WaveCore"]),
+        .testTarget(name: "WavePlayersTests", dependencies: ["WavePlayers", "WaveTestSupport"]),
+        .executableTarget(name: "wave-preview", dependencies: ["WaveAnalysis", "WaveCore", "WavePlayers"]),
         .target(name: "WaveTestSupport", dependencies: ["WaveCore"]),
         .testTarget(name: "WaveTestSupportTests", dependencies: ["WaveTestSupport"]),
     ]

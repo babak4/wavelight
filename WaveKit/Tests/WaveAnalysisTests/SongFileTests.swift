@@ -189,6 +189,46 @@ private func littleEndian(_ value: Int) -> Data {
     await #expect(throws: SongError.tooShort) { try await SongFile(url: short) }
 }
 
+private func stereo(_ url: URL) throws -> (left: [Float], right: [Float]) {
+    let reader = try SongReader(url: url, channels: 2)
+    var samples: [Float] = []
+    while let next = try reader.next() { samples += next }
+    return (stride(from: 0, to: samples.count, by: 2).map { samples[$0] },
+            stride(from: 1, to: samples.count, by: 2).map { samples[$0] })
+}
+
+/// Export plays the song in stereo, from the same moment as the analysis hears it.
+@Test func stereoStartsWhereTheAnalysisDoes() async throws {
+    let url = try #require(Bundle.module.url(forResource: "click", withExtension: "mp3", subdirectory: "Fixtures"))
+    let mono = try await decoded(SongFile(url: url))
+    let (left, right) = try stereo(url)
+    #expect(left.count == mono.count)
+    #expect(right == left)
+    #expect(zip(left, mono).allSatisfy { abs($0 - $1) < 0.001 })
+}
+
+@Test func stereoKeepsTheChannelsApart() async throws {
+    let folder = try Folder()
+    var settings = pcm16
+    settings[AVNumberOfChannelsKey] = 2
+    let url = folder.url.appending(path: "left.wav")
+    let file = try AVAudioFile(forWriting: url, settings: settings)
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 88_200))
+    buffer.frameLength = 88_200
+    let channels = try #require(buffer.floatChannelData)
+    for frame in 0..<88_200 {
+        channels[0][frame] = 0.5
+        channels[1][frame] = -0.25
+    }
+    try file.write(from: buffer)
+    file.close()
+
+    let (left, right) = try stereo(url)
+    #expect(left.count == 96_000)
+    #expect(abs(left[48_000] - 0.5) < 0.01)
+    #expect(abs(right[48_000] + 0.25) < 0.01)
+}
+
 /// A 7.5 s song in 3 s blocks overlapping by 1 s: starts every 2 s, the last one short.
 @Test func blocksOverlapAndCoverTheSong() async throws {
     let folder = try Folder()

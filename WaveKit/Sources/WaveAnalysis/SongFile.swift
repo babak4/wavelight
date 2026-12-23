@@ -76,7 +76,7 @@ public struct SongFile: Sendable {
 private actor BlockCutter {
     private let url: URL
     private let total, length, hop: Int
-    private var reader: MonoReader?
+    private var reader: SongReader?
     /// Samples read but not yet finished with, beginning at sample `position`.
     private var pending: [Float] = []
     private var position = 0
@@ -92,7 +92,7 @@ private actor BlockCutter {
     func next() throws -> (start: Double, samples: [Float])? {
         try Task.checkCancellation()
         guard !finished else { return nil }
-        let reader = try self.reader ?? MonoReader(url: url)
+        let reader = try self.reader ?? SongReader(url: url, channels: 1)
         self.reader = reader
 
         let wanted = min(length, total - position)
@@ -150,35 +150,39 @@ private extension AVAudioPCMBuffer {
     }
 }
 
-/// Reads a file as mono 48 kHz samples. Used by one task at a time.
-private final class MonoReader: @unchecked Sendable {
+/// A song's sound at 48 kHz. Analysis and export both read it through this, so that both count time from the
+/// same moment. Used by one task at a time.
+public final class SongReader: @unchecked Sendable {
     private var reader: ChunkReader
     private let converter: AVAudioConverter
-    private let mono, output: AVAudioPCMBuffer
+    private let input, output: AVAudioPCMBuffer
     private var readError: Error?
 
-    init(url: URL) throws {
+    /// One channel is the average of all the file's. Two are its first two, or its only one twice.
+    public init(url: URL, channels: Int) throws {
+        precondition(channels == 1 || channels == 2, "a song is read as one channel or two")
         reader = try ChunkReader(url: url)
-        guard let source = AVAudioFormat(standardFormatWithSampleRate: reader.sampleRate, channels: 1),
-              let target = AVAudioFormat(standardFormatWithSampleRate: outputRate, channels: 1),
+        let count = AVAudioChannelCount(channels)
+        guard let source = AVAudioFormat(standardFormatWithSampleRate: reader.sampleRate, channels: count),
+              let target = AVAudioFormat(standardFormatWithSampleRate: outputRate, channels: count),
               let converter = AVAudioConverter(from: source, to: target),
-              let mono = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 32_768),
+              let input = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 32_768),
               let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 32_768)
         else { throw SongError.unreadable }
         self.converter = converter
-        self.mono = mono
+        self.input = input
         self.output = output
     }
 
-    /// The next samples, or nil at the end.
-    func next() throws -> [Float]? {
+    /// The next samples, the two channels of stereo taking turns, or nil at the end.
+    public func next() throws -> [Float]? {
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { [self] _, inputStatus in
             do {
                 if let chunk = try reader.next() {
-                    mixDown(chunk)
+                    take(chunk)
                     inputStatus.pointee = .haveData
-                    return mono
+                    return input
                 }
             } catch {
                 readError = error
@@ -188,20 +192,34 @@ private final class MonoReader: @unchecked Sendable {
         }
         if let readError { throw readError }
         guard status != .error else { throw SongError.unreadable }
-        guard output.frameLength > 0, let samples = output.channels.first else { return nil }
-        return Array(UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))
+        let frames = Int(output.frameLength), channels = output.channels
+        guard frames > 0, !channels.isEmpty else { return nil }
+        var samples = [Float](repeating: 0, count: frames * channels.count)
+        samples.withUnsafeMutableBufferPointer { samples in
+            guard let base = samples.baseAddress else { return }
+            for (number, channel) in channels.enumerated() {
+                var one: Float = 1
+                vDSP_vsmul(channel, 1, &one, base + number, vDSP_Stride(channels.count), vDSP_Length(frames))
+            }
+        }
+        return samples
     }
 
-    /// Averages the chunk's channels into `mono`.
-    private func mixDown(_ chunk: AVAudioPCMBuffer) {
+    /// Puts the chunk into `input`, which has one channel or two.
+    private func take(_ chunk: AVAudioPCMBuffer) {
         let count = vDSP_Length(chunk.frameLength)
-        let channels = chunk.channels
-        guard let mixed = mono.channels.first else { return }
-        mono.frameLength = chunk.frameLength
-        vDSP_vclr(mixed, 1, count)
-        for channel in channels { vDSP_vadd(mixed, 1, channel, 1, mixed, 1, count) }
-        var share = 1 / Float(channels.count)
-        vDSP_vsmul(mixed, 1, &share, mixed, 1, count)
+        let from = chunk.channels, to = input.channels
+        guard let first = from.first, let mixed = to.first else { return }
+        input.frameLength = chunk.frameLength
+        if to.count == 1 {
+            vDSP_vclr(mixed, 1, count)
+            for channel in from { vDSP_vadd(mixed, 1, channel, 1, mixed, 1, count) }
+            var share = 1 / Float(from.count)
+            vDSP_vsmul(mixed, 1, &share, mixed, 1, count)
+        } else {
+            mixed.update(from: first, count: Int(count))
+            to[1].update(from: from.count > 1 ? from[1] : first, count: Int(count))
+        }
     }
 }
 
