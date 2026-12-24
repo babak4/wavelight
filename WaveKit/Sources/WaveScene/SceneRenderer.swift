@@ -32,17 +32,20 @@ public final class SceneRenderer {
         return failures.first
     }
 
+    private static let shaftFormat = MTLPixelFormat.r16Float
     /// About 5 ms of work on an M3.
     private static let stepsPerBuffer = 12
     private static let mostBuffersInFlight = 3
 
     private let simulation: FluidSimulation
-    private let pipeline: MTLRenderPipelineState
+    private let pipeline, shaftPipeline: MTLRenderPipelineState
     private var states: (Int) -> FrameState = { _ in FrameState() }
     private var waves: (Int) -> [Wave] = { _ in [] }
     /// Where `states` and `waves` come from, kept so that the look can change.
     private var director: SceneDirector?
     private var title = TextLine(), artist = TextLine(), album = TextLine(), link = TextLine()
+    /// Behind the artist name and address, when they return in the sky.
+    private var shafts = LightShafts()
     /// Those last taken up, which the lines of text were set from.
     private var lookSettings: SceneSettings?
     /// Stands in for a line with nothing to show.
@@ -73,11 +76,15 @@ public final class SceneRenderer {
             guard let function = library.makeFunction(name: name) else { throw SceneError.missingShader(name) }
             return function
         }
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = try function("coverPicture")
-        descriptor.fragmentFunction = try function("drawPicture")
-        descriptor.colorAttachments[0].pixelFormat = Self.pixelFormat
-        pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        func makePipeline(_ fragment: String, format: MTLPixelFormat) throws -> MTLRenderPipelineState {
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = try function("coverPicture")
+            descriptor.fragmentFunction = try function(fragment)
+            descriptor.colorAttachments[0].pixelFormat = format
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+        pipeline = try makePipeline("drawPicture", format: Self.pixelFormat)
+        shaftPipeline = try makePipeline("drawShafts", format: Self.shaftFormat)
     }
 
     /// Gets ready to draw a frame of a song, whatever came before. The ink starts from clear water a little
@@ -120,8 +127,42 @@ public final class SceneRenderer {
                 failures.note(error)
             }
         }
+        do {
+            try shafts.set(name: artist, address: link, key: [settings.artist, credits.link, settings.fontName],
+                           using: drawShafts)
+        } catch {
+            failures.note(error)
+        }
         director?.updateLook(settings: settings)
         if let director { (states, waves) = (director.state, director.waves) }
+    }
+
+    /// Draws the light that streams out from behind the artist name and address.
+    private func drawShafts(of layout: ArtistLayout) throws -> MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: Self.shaftFormat, width: 1024, height: 512, mipmapped: false
+        )
+        descriptor.storageMode = .private
+        descriptor.usage = [.renderTarget, .shaderRead]
+        guard let texture = commandQueue.device.makeTexture(descriptor: descriptor) else { throw SceneError.noTexture }
+        guard let buffer = makeTextBuffer(commandQueue) else { throw SceneError.noCommandBuffer }
+
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = texture
+        pass.colorAttachments[0].loadAction = .dontCare
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { throw SceneError.noEncoder }
+        var layout = layout
+        encoder.setRenderPipelineState(shaftPipeline)
+        encoder.setFragmentBytes(&layout, length: MemoryLayout<ArtistLayout>.stride, index: 0)
+        encoder.setFragmentTexture(artist.texture ?? noText, index: 0)
+        encoder.setFragmentTexture(link.texture ?? noText, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        encoder.endEncoding()
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        if let error = buffer.error { throw error }
+        return texture
     }
 
     func prepare(linger: Double, at frame: Int, states: @escaping (Int) -> FrameState,
@@ -219,6 +260,7 @@ public final class SceneRenderer {
             pictureWidth: Float(texture.width)
         )
         let credits = creditLines(level: state.creditsLevel)
+        var artistName = artistShowing(in: state)
         // Metal does not accept an empty list.
         if ripples.isEmpty { ripples.append(Ripple(colour: SIMD3(), place: SIMD2(), radius: 0)) }
 
@@ -228,11 +270,13 @@ public final class SceneRenderer {
         encoder.setFragmentBytes(looks, length: looks.count * MemoryLayout<WaveLine>.stride, index: 2)
         encoder.setFragmentBuffer(pointBuffer, offset: 0, index: 3)
         encoder.setFragmentBytes(credits, length: credits.count * MemoryLayout<CreditLine>.stride, index: 4)
+        encoder.setFragmentBytes(&artistName, length: MemoryLayout<ArtistShowing>.stride, index: 5)
         encoder.setFragmentTexture(simulation.ink, index: 0)
         encoder.setFragmentTexture(title.texture ?? noText, index: 1)
         encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
         encoder.setFragmentTexture(album.texture ?? noText, index: 3)
         encoder.setFragmentTexture(link.texture ?? noText, index: 4)
+        encoder.setFragmentTexture(shafts.texture ?? noText, index: 5)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
     }
 
@@ -255,6 +299,21 @@ public final class SceneRenderer {
             top -= line.room
             return CreditLine(centre: top + line.room / 2, width: line.width, level: level)
         }
+    }
+
+    /// The artist name and address as they return in the sky.
+    private func artistShowing(in state: FrameState) -> ArtistShowing {
+        let layout = ArtistLayout(name: artist, address: link)
+        let showing = state.artistName
+        // With nothing to light there is no light, and lettering whose light could not be drawn is left out with it.
+        let isThere = shafts.texture != nil
+        return ArtistShowing(
+            layout: layout,
+            place: SIMD2(NameLayout.kept(showing.place.x, width: layout.ink), showing.place.y),
+            level: isThere ? showing.level : 0, light: isThere ? showing.light : 0,
+            // It would cross the song name, if there is one.
+            reflection: title.texture == nil ? 1 : 1 - 0.9 * state.songName.level
+        )
     }
 
     /// How bright the sky and water are. At 0.8, where most of a song's fuller passages lie, they are as in the
@@ -291,6 +350,12 @@ private struct WaveLine {
 
 private struct CreditLine {
     var centre, width, level: Float
+}
+
+private struct ArtistShowing {
+    var layout: ArtistLayout
+    var place: SIMD2<Float>
+    var level, light, reflection: Float
 }
 
 private struct Ripple {

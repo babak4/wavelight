@@ -59,6 +59,36 @@ struct CreditLine {
     float level;
 };
 
+/// How the artist name and the address beneath it are laid out in the sky, about the place where they show.
+struct ArtistLayout {
+    /// How far the shafts of light go from their source, each way.
+    float2 shaftReach;
+    /// Of each one's box: the height of its middle above the place, and its width.
+    float2 name, address;
+    /// The width of the ink of each: 0 for one with nothing to show.
+    float nameInk, addressInk;
+    /// The font size of the address, as a share of the picture's height.
+    float addressHeight;
+};
+
+/// The artist name and address as they return in the sky.
+struct ArtistShowing {
+    ArtistLayout layout;
+    float2 place;
+    /// How much of the lettering shows, 0...1.
+    float level;
+    /// Brightness of the light behind it.
+    float light;
+    /// How much of both the water reflects, 0...1.
+    float reflection;
+};
+
+/// The artist name in the sky, with its lettering and the shafts of light from behind it.
+struct ArtistName {
+    constant ArtistShowing &showing;
+    texture2d<float> name, address, shafts;
+};
+
 struct Ripple {
     float3 colour;
     /// On the water.
@@ -79,8 +109,16 @@ vertex Corner coverPicture(uint index [[vertex_id]]) {
 
 // MARK: - Sky
 
+struct Clouds {
+    float3 colour;
+    /// How thick they are, 0...1.
+    float cover;
+    /// How near their edges are, 0...1. The edges catch the most light.
+    float edge;
+};
+
 /// Clouds, lit from behind by lightning. `lit` is how much of the lightning shows.
-static float3 clouds(float2 p, float lit, constant Scene &scene) {
+static Clouds clouds(float2 p, float lit, constant Scene &scene) {
     float broad = layeredNoise(p * float2(2.2, 4.2) + float2(scene.time * 0.018, 0));
     float fine = layeredNoise(p * float2(4.5, 8) - float2(scene.time * 0.012, 3));
     float cover = smoothstep(0.32, 0.75, broad * 0.7 + fine * 0.35);
@@ -88,9 +126,9 @@ static float3 clouds(float2 p, float lit, constant Scene &scene) {
 
     float2 away = (p - scene.lightningPlace) * float2(1.1, 1.9);
     float glow = exp(-dot(away, away) * 5);
-    // The edges of the clouds catch the most light.
     float edge = 1 - smoothstep(0.3, 0.75, abs(cover - 0.45) * 2);
-    return colour + float3(0.34, 0.42, 0.95) * scene.lightning * glow * (0.12 + 0.55 * edge * (1 - cover * 0.5)) * lit;
+    colour += float3(0.34, 0.42, 0.95) * scene.lightning * glow * (0.12 + 0.55 * edge * (1 - cover * 0.5)) * lit;
+    return { colour, cover, edge };
 }
 
 // MARK: - Waves
@@ -197,6 +235,76 @@ static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     return titleColour * light * (0.8 + scene.lightning * 0.5);
 }
 
+// MARK: - Artist name
+
+/// How far above the artist name's place its light comes from, as in NameLayout.swift.
+constant float2 shaftSource = float2(0, 0.01);
+
+/// How much of a place, measured from the artist name's, the name and address cover.
+static float artistCover(float2 away, constant ArtistLayout &layout, texture2d<float> name, texture2d<float> address,
+                         float nameLevel, float addressLevel) {
+    return max(textCover(name, away, float2(0, layout.name.x), layout.name.y, nameLevel),
+               textCover(address, away, float2(0, layout.address.x), layout.address.y, addressLevel));
+}
+
+/// The shafts of light that stream out from behind the lettering, for `LightShafts`: each place has the light of
+/// what lies between it and their source.
+fragment float4 drawShafts(Corner in [[stage_in]],
+                           constant ArtistLayout &layout [[buffer(0)]],
+                           texture2d<float> name [[texture(0)]],
+                           texture2d<float> address [[texture(1)]]) {
+    float2 fromSource = (in.place * 2 - 1) * layout.shaftReach;
+    float sum = 0, most = 0;
+    // Enough steps that thin letters far from the source do not come out as rows of dots.
+    const int steps = 256;
+    for (int i = 0; i < steps; i++) {
+        float k = (i + 0.5) / steps;
+        float2 away = shaftSource + fromSource * mix(1.0, 0.45, k);
+        sum += (1 - k) * artistCover(away, layout, name, address, 2, 2);
+        most += 1 - k;
+    }
+    return sum / most;
+}
+
+/// Clouds with the artist name before them, a silhouette against the light from behind it. `lit` is how
+/// much of the lightning and of the name's light shows, and `shows` how much of the name with its light there is.
+static float3 cloudsAndArtist(float2 p, float lit, float shows, constant Scene &scene, ArtistName artist) {
+    Clouds behind = clouds(p, lit, scene);
+    float3 colour = behind.colour;
+    float light = artist.showing.light * shows * lit, letters = artist.showing.level * shows;
+    if (light <= 0 && letters <= 0) { return colour; }
+
+    constant ArtistLayout &layout = artist.showing.layout;
+    float2 fromPlace = p - artist.showing.place;
+    float halfInk = max(layout.nameInk, layout.addressInk) / 2;
+    // Narrower than in the mockup, so that the light does not brighten the picture as a whole.
+    float2 away = fromPlace * float2(3.0 * min(1.0, 0.19 / halfInk), 7.3);
+    float glow = exp(-dot(away, away) * 1.5) * (0.42 + 0.38 * behind.edge + 0.3 * (1 - behind.cover));
+    colour += float3(0.36, 0.46, 1) * glow * light * 0.47;
+
+    // Noise takes long to work out, so it is left out where no shaft reaches.
+    float2 q = (fromPlace - shaftSource) / layout.shaftReach * 0.5 + 0.5;
+    if (any(q < 0) || any(q > 1)) { return colour; }
+    float shafts = artist.shafts.sample(smooth, float2(q.x, 1 - q.y)).r;
+    if (shafts > 0) {
+        float shimmer = 0.75 + 0.5 * layeredNoise(p * float2(9, 5) + scene.time * 0.15);
+        colour += float3(0.5, 0.66, 1) * shafts * light * 1.28 * shimmer;
+    }
+    float cover = artistCover(fromPlace, layout, artist.name, artist.address,
+                              sharpLevel(artist.name, layout.name.y, scene),
+                              sharpLevel(artist.address, layout.address.y, scene));
+    return mix(colour, float3(0.008, 0.016, 0.06), cover * letters * 0.96);
+}
+
+/// How much of the waves' light shows: less where they pass in front of the address, so that it can be read.
+static float wavesBeforeAddress(float2 p, constant ArtistShowing &showing) {
+    if (showing.level <= 0 || showing.layout.addressInk <= 0) { return 1; }
+    float2 middle = showing.place + float2(0, showing.layout.address.x);
+    float2 halfInk = float2(showing.layout.addressInk, showing.layout.addressHeight) / 2;
+    float away = length(max(abs(p - middle) - halfInk, 0.0));
+    return 1 - 0.67 * showing.level * (1 - smoothstep(0.0, 0.03, away));
+}
+
 // MARK: - Credits
 
 /// How much of `p` one line of the credits lights, in the middle of the picture from side to side.
@@ -275,14 +383,14 @@ static float4 inkLight(float2 place, texture2d<float> ink) {
 
 // MARK: - Picture
 
-static float3 skyPicture(float2 p, constant Scene &scene, Waves waves, texture2d<float> titleText) {
-    float3 colour = clouds(p, 1, scene);
+static float3 skyPicture(float2 p, constant Scene &scene, Waves waves, texture2d<float> titleText, ArtistName artist) {
+    float3 colour = cloudsAndArtist(p, 1, 1, scene, artist);
     colour += float3(0.02, 0.05, 0.13) * exp(-(p.y - horizon) * 14) * scene.brightness;
-    return colour + waveLines(p, scene, waves) + title(p, scene, titleText);
+    return colour + waveLines(p, scene, waves) * wavesBeforeAddress(p, artist.showing) + title(p, scene, titleText);
 }
 
 static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, Waves waves,
-                           texture2d<float> ink, texture2d<float> titleText) {
+                           texture2d<float> ink, texture2d<float> titleText, ArtistName artist) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
     // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
@@ -294,7 +402,8 @@ static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rip
     float2 reflected = float2(p.x + swell * 0.035 * (0.3 + nearness),
                               2 * horizon - p.y + swell * 0.07 * (0.2 + nearness));
 
-    float3 colour = clouds(reflected, 0.7, scene) * 0.85 * (1 - 0.3 * nearness);
+    float3 colour = cloudsAndArtist(reflected, 0.7, artist.showing.reflection, scene, artist)
+        * 0.85 * (1 - 0.3 * nearness);
     colour += float3(0.04, 0.09, 0.22) * max(0.0, swell) * 0.8 * (1 - 0.4 * nearness) * scene.brightness;
     colour += waveLines(reflected, scene, waves) * 0.5 * (1 - nearness);
     colour += title(reflected, scene, titleText) * 0.4 * (1 - nearness);
@@ -324,15 +433,18 @@ fragment float4 drawPicture(Corner in [[stage_in]],
                             constant WaveLine *waveList [[buffer(2)]],
                             constant float *wavePointList [[buffer(3)]],
                             constant CreditLine *creditList [[buffer(4)]],
+                            constant ArtistShowing &artistShowing [[buffer(5)]],
                             texture2d<float> ink [[texture(0)]],
                             texture2d<float> titleText [[texture(1)]],
                             texture2d<float> artistText [[texture(2)]],
                             texture2d<float> albumText [[texture(3)]],
-                            texture2d<float> linkText [[texture(4)]]) {
+                            texture2d<float> linkText [[texture(4)]],
+                            texture2d<float> shafts [[texture(5)]]) {
     float2 p = in.place;
     Waves waves = { waveList, wavePointList };
-    float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText)
-                                  : waterPicture(p, scene, rippleList, waves, ink, titleText);
+    ArtistName artist = { artistShowing, artistText, linkText, shafts };
+    float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText, artist)
+                                  : waterPicture(p, scene, rippleList, waves, ink, titleText, artist);
 
     float2 fromMiddle = p - 0.5;
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;

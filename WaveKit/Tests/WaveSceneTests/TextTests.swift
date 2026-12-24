@@ -42,9 +42,8 @@ import WaveCore
 
         // The scene still draws, just as it does with no title to show.
         let stage = try Stage()
-        let state = FrameState(loudness: 1, titleProgress: 0.5)
-        var bare = state
-        bare.titleProgress = -1
+        let state = FrameState(loudness: 1, titleProgress: 0.5, artistName: artistInFull)
+        let bare = FrameState(loudness: 1)
         let blank = stage.show(state, waves: sineWaves, text: SceneSettings(title: text, artist: text))
 
         #expect(blank == stage.show(bare, waves: sineWaves))
@@ -106,7 +105,7 @@ import WaveCore
         let stage = try Stage()
         let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name")
         let other = SceneSettings(title: "Other", artist: "Someone Else")
-        let state = FrameState(loudness: 1, titleProgress: 0.5)
+        let state = FrameState(loudness: 1, titleProgress: 0.5, artistName: artistInFull)
         let bare = stage.show(state, text: SceneSettings())
         let named = stage.show(state, text: settings)
         #expect(stage.renderer.failure == nil)
@@ -129,6 +128,29 @@ import WaveCore
         #expect(stage.renderer.failure != nil)
         _ = stage.show(state)
         #expect(stage.renderer.failure == nil)
+    }
+
+    /// The artist name has no light, and is left out, when only the light behind it cannot be drawn.
+    @Test func reportsLightThatCannotBeDrawn() throws {
+        let stage = try Stage()
+        let settings = SceneSettings(artist: "Artist Name")
+        let state = FrameState(artistName: artistInFull)
+        let bare = stage.show(state, text: SceneSettings())
+
+        // The first is for the lettering.
+        var buffers = 0
+        stage.renderer.makeTextBuffer = { queue in
+            buffers += 1
+            return buffers == 1 ? queue.makeCommandBuffer() : nil
+        }
+        stage.renderer.updateLook(settings: settings)
+        #expect(buffers == 2)
+        #expect(stage.renderer.failure != nil)
+        #expect(stage.picture() == bare)
+
+        stage.renderer.makeTextBuffer = { $0.makeCommandBuffer() }
+        stage.renderer.updateLook(settings: settings)
+        #expect(stage.picture() == (try Stage()).show(state, text: settings))
     }
 
     /// `prepare` forgets the failures before it, but not its own.
@@ -358,19 +380,21 @@ import WaveCore
     @Test(arguments: ["First", ""])
     func textChangesWithoutRestarting(firstTitle: String) throws {
         var song = busySong
-        song.duration = 30
+        song.duration = 40
         let before = SceneSettings(title: firstTitle, artist: "One")
         let after = SceneSettings(title: "Second", artist: "Two", fontName: "Michroma-Regular")
-        // Three seconds into the title's crossing.
         let playing = try Stage(), fresh = try Stage()
-        playing.play(song, settings: before, to: 360)
-        fresh.play(song, settings: after, to: 360)
-        let old = playing.picture()
+        // Three seconds into the title's crossing, and into the artist name's first turn.
+        for frame in [360, 1920] {
+            playing.renderer.prepare(SceneDirector(score: song, settings: before), settings: before, at: frame)
+            fresh.renderer.prepare(SceneDirector(score: song, settings: after), settings: after, at: frame)
+            let old = playing.picture()
 
-        playing.renderer.updateLook(settings: after)
+            playing.renderer.updateLook(settings: after)
 
-        #expect(playing.picture() != old)
-        #expect(playing.picture() == fresh.picture())
+            #expect(playing.picture() != old)
+            #expect(playing.picture() == fresh.picture())
+        }
     }
 }
 
@@ -412,14 +436,14 @@ private struct TextImage: Equatable {
 }
 
 /// Part of a picture, in shares of its width, and of its height from the top.
-private struct Area {
+struct Area {
     var x, y: Range<Double>
 
     var centre: SIMD2<Double> { SIMD2(x.lowerBound + x.upperBound, y.lowerBound + y.upperBound) / 2 }
     var size: SIMD2<Double> { SIMD2(x.upperBound - x.lowerBound, y.upperBound - y.lowerBound) }
 }
 
-private extension Picture {
+extension Picture {
     /// What holds all the pixels in some rows that differ plainly from another picture's, or nil if none do.
     func area(changedFrom other: Picture, rows: Range<Double>) -> Area? {
         var left = width, right = -1, top = height, bottom = -1
@@ -442,14 +466,16 @@ private extension Picture {
     /// The lines of lettering on a black picture, from the top down: each run of rows with anything brighter than
     /// a sum of red, green and blue, with all that is in it. The sum to start with leaves out the title's glow.
     func lines(above light: Int = 150) -> [Area] {
+        lines { pixel in (0..<3).reduce(0) { $0 + Int(bytes[pixel * 4 + $1]) } > light }
+    }
+
+    /// Each run of rows with any of the wanted pixels, from the top down, with all of them that are in it.
+    func lines(of isWanted: (_ pixel: Int) -> Bool) -> [Area] {
         var lines: [Area] = []
         var run: (left: Int, right: Int, top: Int)?
         // A row past the last, to end a run that reaches it.
         for row in 0...height {
-            let lit = row == height ? [] : (0..<width).filter { column in
-                let pixel = (row * width + column) * 4
-                return (0..<3).reduce(0) { $0 + Int(bytes[pixel + $1]) } > light
-            }
+            let lit = row == height ? [] : (0..<width).filter { isWanted(row * width + $0) }
             if let first = lit.first, let last = lit.last {
                 run = (min(run?.left ?? first, first), max(run?.right ?? last, last), run?.top ?? row)
             } else if let ended = run {
@@ -495,7 +521,7 @@ private extension CTFont {
     }
 }
 
-private extension Stage {
+extension Stage {
     /// The picture of one state with the given names, and no ink.
     func show(_ state: FrameState, waves: [Wave] = [], text settings: SceneSettings) -> Picture {
         renderer.updateLook(settings: settings)
