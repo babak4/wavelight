@@ -103,8 +103,8 @@ public final class SceneRenderer {
         }
     }
 
-    /// Takes up the title, artist name, album, address, font, artist strength and number of waves from the next
-    /// picture drawn, leaving the ink as it is. Other settings need `prepare`.
+    /// Takes up the title, artist name, album, address, font and number of waves from the next picture drawn,
+    /// leaving the ink as it is. Other settings need `prepare`.
     public func updateLook(settings: SceneSettings) {
         lookSettings = settings
         let device = commandQueue.device
@@ -214,9 +214,8 @@ public final class SceneRenderer {
             time: Float(Double(frame) / Double(framesPerSecond)), lightning: state.lightning,
             loudness: state.loudness, brightness: Self.brightness(loudness: state.loudness), fade: state.fade,
             frame: UInt32(frame), rippleCount: UInt32(ripples.count), waveCount: UInt32(lines.count),
-            // With no name, there is nothing to make way for it.
+            // With no title to show, none crosses.
             titleProgress: title.texture == nil ? -1 : state.titleProgress,
-            artistLevel: artist.texture == nil ? 0 : state.artistLevel,
             pictureWidth: Float(texture.width)
         )
         let credits = creditLines(level: state.creditsLevel)
@@ -283,7 +282,7 @@ private struct Scene {
     var lightningPlace: SIMD2<Float>
     var time, lightning, loudness, brightness, fade: Float
     var frame, rippleCount, waveCount: UInt32
-    var titleProgress, artistLevel, pictureWidth: Float
+    var titleProgress, pictureWidth: Float
 }
 
 private struct WaveLine {

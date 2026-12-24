@@ -1,4 +1,4 @@
-/// When the song title crosses the picture, and so when the artist name makes way for it.
+/// When the song title crosses the picture, and so when the returning names keep out of its way.
 struct TitleSchedule: Sendable {
     /// Seconds the title takes to cross.
     private static let crossing = 14.0
@@ -24,12 +24,6 @@ struct TitleSchedule: Sendable {
     func progress(at time: Double) -> Float {
         guard let age = age(at: time) else { return -1 }
         return Float(age / Self.crossing)
-    }
-
-    /// How much of the artist name shows, 0...1. It fades out as the title comes on and back as it leaves.
-    func artistVisibility(at time: Double) -> Float {
-        guard let age = age(at: time) else { return 1 }
-        return Float(1 - smoothstep(1.5, 3.5, age) * (1 - smoothstep(11.5, Self.crossing, age)))
     }
 
     /// Seconds since the crossing under way began, or nil between crossings.

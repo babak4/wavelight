@@ -35,7 +35,6 @@ public enum ExportOutcome: Equatable, Sendable {
     ) async throws -> Void
 
     public static let lingerRange = 0.3...4.0
-    public static let artistStrengthRange = 0.1...1.0
     /// The kinds of file that can be opened.
     public static let songTypes: [UTType] = [.mp3, .wav, .aiff, .mpeg4Audio, .appleProtectedMPEG4Audio]
     private static let mostRecentSongs = 10
@@ -134,7 +133,6 @@ public enum ExportOutcome: Equatable, Sendable {
         settings.album = typedAlbum
         settings.link = defaults.string(forKey: "link") ?? settings.link
         settings.fontName = defaults.string(forKey: "fontName") ?? settings.fontName
-        settings.artistStrength = number("artistStrength", in: Self.artistStrengthRange) ?? settings.artistStrength
         settings.linger = number("linger", in: Self.lingerRange) ?? settings.linger
         settings.noteDetail = number("noteDetail", in: 0...1) ?? settings.noteDetail
         let waves = SceneSettings.waveCounts
@@ -301,7 +299,6 @@ public enum ExportOutcome: Equatable, Sendable {
         defaults.set(typedAlbum, forKey: "album")
         defaults.set(settings.link, forKey: "link")
         defaults.set(settings.fontName, forKey: "fontName")
-        defaults.set(settings.artistStrength, forKey: "artistStrength")
         defaults.set(settings.linger, forKey: "linger")
         defaults.set(settings.noteDetail, forKey: "noteDetail")
         defaults.set(settings.waveCount, forKey: "waveCount")

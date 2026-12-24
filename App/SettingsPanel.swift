@@ -30,10 +30,6 @@ struct SettingsPanel: View {
                             .accessibilityLabel("SoundCloud address")
                     }
                     field("Font") { fontPicker }
-                    slider("Name strength", $model.settings.artistStrength,
-                           in: AppModel.artistStrengthRange, step: 0.05,
-                           shown: model.settings.artistStrength.formatted(.percent.precision(.fractionLength(0))),
-                           spoken: AppModel.perCent(model.settings.artistStrength))
                     slider("Ink lingers", $model.settings.linger,
                            in: AppModel.lingerRange, step: 0.1,
                            shown: "\(seconds) s", spoken: "\(seconds) seconds")

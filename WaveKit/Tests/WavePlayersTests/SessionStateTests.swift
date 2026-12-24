@@ -37,7 +37,6 @@ import WaveTestSupport
         first.settings.album = "Tides"
         first.settings.link = "soundcloud.com/night-ferry"
         first.settings.fontName = "Michroma-Regular"
-        first.settings.artistStrength = 0.8
         first.settings.linger = 2.5
         first.settings.noteDetail = 0.2
         first.settings.waveCount = 3
@@ -47,7 +46,7 @@ import WaveTestSupport
         let next = model()
         #expect(next.settings == SceneSettings(artist: "Night Ferry", album: "Tides",
                                                link: "soundcloud.com/night-ferry", fontName: "Michroma-Regular",
-                                               artistStrength: 0.8, linger: 2.5, noteDetail: 0.2, waveCount: 3))
+                                               linger: 2.5, noteDetail: 0.2, waveCount: 3))
         #expect(next.volume == 0.25)
         #expect(next.exportSize == .uhd)
         #expect(next.recentSongs.map(\.lastPathComponent) == ["First song.wav"])
@@ -621,19 +620,23 @@ import WaveTestSupport
         await model.exporting?.value
     }
 
-    @Test(arguments: [(-5.0, 0.1, 0.3, 0.0, 0.0, 1), (50.0, 1.0, 4.0, 1.0, 1.0, 10)])
-    func rememberedValuesAreKeptInRange(
-        stored: Double, strength: Double, linger: Double, detail: Double, volume: Double, waves: Int
-    ) {
-        for key in ["artistStrength", "linger", "noteDetail", "volume", "waveCount"] {
+    @Test(arguments: [(-5.0, 0.3, 0.0, 0.0, 1), (50.0, 4.0, 1.0, 1.0, 10)])
+    func rememberedValuesAreKeptInRange(stored: Double, linger: Double, detail: Double, volume: Double, waves: Int) {
+        for key in ["linger", "noteDetail", "volume", "waveCount"] {
             defaults.set(stored, forKey: key)
         }
         let model = model()
-        #expect(model.settings.artistStrength == strength)
         #expect(model.settings.linger == linger)
         #expect(model.settings.noteDetail == detail)
         #expect(model.volume == Float(volume))
         #expect(model.settings.waveCount == waves)
+    }
+
+    /// The faint name on the water is gone, and so is the choice of how strongly it showed.
+    @Test func anOldNameStrengthIsIgnored() {
+        defaults.set(0.8, forKey: "artistStrength")
+
+        #expect(model().settings == SceneSettings())
     }
 
     /// With credits the picture runs on 5 s longer, so it is worked out again, and the player told, only when
@@ -699,7 +702,6 @@ import WaveTestSupport
         let first = model.directorNumber
 
         model.settings.artist = "Night Ferry"
-        model.settings.artistStrength = 0.9
         #expect(model.rebuilding == nil)
 
         for step in 1...10 { model.settings.linger = 1 + Double(step) / 10 }

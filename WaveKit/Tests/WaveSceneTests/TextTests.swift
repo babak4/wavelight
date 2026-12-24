@@ -40,12 +40,11 @@ import WaveCore
         let device = try #require(MTLCreateSystemDefaultDevice())
         #expect(textTexture(text, font: "Jost-Light", device: device) == nil)
 
-        // The scene still draws, just as it does with no name to make way for.
+        // The scene still draws, just as it does with no title to show.
         let stage = try Stage()
-        let state = FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 0.5)
+        let state = FrameState(loudness: 1, titleProgress: 0.5)
         var bare = state
         bare.titleProgress = -1
-        bare.artistLevel = 0
         let blank = stage.show(state, waves: sineWaves, text: SceneSettings(title: text, artist: text))
 
         #expect(blank == stage.show(bare, waves: sineWaves))
@@ -107,7 +106,7 @@ import WaveCore
         let stage = try Stage()
         let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name")
         let other = SceneSettings(title: "Other", artist: "Someone Else")
-        let state = FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 1)
+        let state = FrameState(loudness: 1, titleProgress: 0.5)
         let bare = stage.show(state, text: SceneSettings())
         let named = stage.show(state, text: settings)
         #expect(stage.renderer.failure == nil)
@@ -214,42 +213,10 @@ import WaveCore
         #expect(abs(try #require(area).centre.y - (1 - 0.355)) < 0.04, "\(String(describing: area))")
     }
 
-    @Test func artistRestsOnTheWaterAtTheCentre() throws {
-        let stage = try Stage()
-        // The waves' reflection dims behind a name, so compare with a full stop shown just as strongly.
-        func show(_ artist: String, at level: Float) -> Picture {
-            stage.show(FrameState(loudness: 1, artistLevel: level), text: SceneSettings(artist: artist))
-        }
-        let bare = show(".", at: 1)
-        let faint = show("Artist Name", at: 0.25), faintBare = show(".", at: 0.25)
-        let strong = show("Artist Name", at: 1)
-
-        let area = try #require(strong.area(changedFrom: bare, rows: 0..<1))
-        #expect(abs(area.centre.x - 0.5) < 0.01, "\(area)")
-        #expect(abs(area.centre.y - 0.47) < 0.02, "\(area)")
-        #expect(area.size.x > 0.15 && area.size.x < 0.4, "\(area)")
-        #expect(strong.greatestRise(from: bare) > 2 * faint.greatestRise(from: faintBare))
-    }
-
-    @Test func wavesReflectionDimsBehindTheArtist() throws {
-        let stage = try Stage()
-        let state = FrameState(loudness: 1)
-        var named = state
-        named.artistLevel = 0.5
-        let bare = stage.show(state, waves: sineWaves)
-        // A full stop leaves nearly all the water around the centre clear of letters.
-        let dimmed = stage.show(named, waves: sineWaves, text: SceneSettings(artist: "."))
-
-        let beside = Area(x: 0.55..<0.65, y: 0.42..<0.52)
-        #expect(dimmed.average(of: beside).sum() < 0.9 * bare.average(of: beside).sum())
-        let away = Area(x: 0.85..<0.95, y: 0.42..<0.52)
-        #expect(abs(dimmed.average(of: away).sum() - bare.average(of: away).sum()) < 0.001)
-    }
-
     @Test func textIsTheSameShapeAtAnySize() throws {
         let stage = try Stage()
         stage.renderer.updateLook(settings: SceneSettings(title: "Slow Meridian", artist: "Artist Name"))
-        _ = stage.show(FrameState(loudness: 1, titleProgress: 0.5, artistLevel: 1))
+        _ = stage.show(FrameState(loudness: 1, titleProgress: 0.5))
         let hd = stage.picture()
         let ultraHD = stage.picture(width: 3840, height: 2160)
 
@@ -387,14 +354,14 @@ import WaveCore
         #expect(playing.picture() == fresh.picture())
     }
 
-    /// Text, font and strength can change while the song plays, and the ink carries on.
+    /// Text and font can change while the song plays, and the ink carries on.
     @Test(arguments: ["First", ""])
     func textChangesWithoutRestarting(firstTitle: String) throws {
         var song = busySong
         song.duration = 30
-        let before = SceneSettings(title: firstTitle, artist: "One", artistStrength: 0.2)
-        let after = SceneSettings(title: "Second", artist: "Two", fontName: "Michroma-Regular", artistStrength: 0.9)
-        // Three seconds into the title's crossing, as the artist name is making way.
+        let before = SceneSettings(title: firstTitle, artist: "One")
+        let after = SceneSettings(title: "Second", artist: "Two", fontName: "Michroma-Regular")
+        // Three seconds into the title's crossing.
         let playing = try Stage(), fresh = try Stage()
         playing.play(song, settings: before, to: 360)
         fresh.play(song, settings: after, to: 360)

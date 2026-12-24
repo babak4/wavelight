@@ -56,8 +56,6 @@ public struct FrameState: Equatable, Sendable {
     public var loudness: Float
     /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
     public var titleProgress: Float
-    /// How strongly the artist name shows.
-    public var artistLevel: Float
     /// The artist name's return in the sky.
     public var artistName: NameShowing
     /// The song name's return under the water.
@@ -73,7 +71,6 @@ public struct FrameState: Equatable, Sendable {
         lightningPlace: SIMD2<Float> = SIMD2(0.5, 0.8),
         loudness: Float = 0,
         titleProgress: Float = -1,
-        artistLevel: Float = 0,
         artistName: NameShowing = NameShowing(),
         songName: NameShowing = NameShowing(),
         creditsLevel: Float = 0,
@@ -84,7 +81,6 @@ public struct FrameState: Equatable, Sendable {
         self.lightningPlace = lightningPlace
         self.loudness = loudness
         self.titleProgress = titleProgress
-        self.artistLevel = artistLevel
         self.artistName = artistName
         self.songName = songName
         self.creditsLevel = creditsLevel
@@ -112,7 +108,6 @@ public struct SceneDirector: Sendable {
     public let tail: Double
     public let frameCount: Int
     private let duration: Double
-    private var artistStrength: Float = 0
     private var waveCount = 1
     private let title: TitleSchedule
     private var hasTitle = false
@@ -150,12 +145,11 @@ public struct SceneDirector: Sendable {
         updateLook(settings: settings)
     }
 
-    /// Takes up the artist strength, whether there is a title, and the number of waves, without working out the
-    /// rest of the picture again. Its length, and so whether it ends with credits, stays as it was made.
+    /// Takes up whether there is a title, and the number of waves, without working out the rest of the picture
+    /// again. Its length, and so whether it ends with credits, stays as it was made.
     public mutating func updateLook(settings: SceneSettings) {
         waveCount = min(max(settings.waveCount, SceneSettings.waveCounts.lowerBound),
                         SceneSettings.waveCounts.upperBound)
-        artistStrength = Float(settings.artistStrength)
         hasTitle = !settings.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -171,7 +165,6 @@ public struct SceneDirector: Sendable {
             lightningPlace: lightningPlaces[index],
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
-            artistLevel: artistLevel(at: time),
             artistName: artistTurns.showing(at: time, avoiding: crossings),
             songName: songTurns.showing(at: time, avoiding: crossings),
             creditsLevel: creditsLevel(at: time),
@@ -219,13 +212,6 @@ public struct SceneDirector: Sendable {
     /// Full until the song ends, then down to dark over the next 3 s.
     private func fade(at time: Double) -> Float {
         Float(1 - smoothstep(duration, lastTime - (tail - Self.fadeTime), time))
-    }
-
-    /// With no title to make way for, the artist name stays. Credits say it again, so before them it goes, over the
-    /// song's last second.
-    private func artistLevel(at time: Double) -> Float {
-        let level = artistStrength * (hasTitle ? title.artistVisibility(at: time) : 1)
-        return hasCredits ? level * Float(1 - smoothstep(duration - 1, duration, time)) : level
     }
 
     /// In as the picture fades, held for 4 s, and out over the last second.

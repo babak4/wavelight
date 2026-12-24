@@ -210,30 +210,10 @@ import WaveCore
 
         if duration < 12 {
             #expect(progress.isEmpty)
-            // Up to its last second, in which the name makes way for the credits.
-            #expect(states(director)[...((Int(duration) - 1) * 60)].allSatisfy { $0.artistLevel == 0.5 })
         } else {
             #expect(progress.first == 0 && progress.last == 1)
             #expect(progress.count == 14 * 60 + 1)
         }
-    }
-
-    @Test(arguments: ["", "  "])
-    func artistStaysWithoutATitle(title: String) {
-        let director = SceneDirector(score: Score(duration: 100), settings: SceneSettings(title: title))
-
-        #expect(states(director).allSatisfy { $0.artistLevel == 0.5 })
-    }
-
-    @Test func artistMakesWay() {
-        let settings = SceneSettings(title: "Slow Meridian", artistStrength: 0.7)
-        let director = SceneDirector(score: Score(duration: 300), settings: settings)
-        let midScreen = states(director).filter { $0.titleProgress > 0.25 && $0.titleProgress < 0.8 }
-
-        #expect(!midScreen.isEmpty)
-        #expect(midScreen.allSatisfy { $0.artistLevel == 0 })
-        #expect(director.state(frame: 60 * 60).artistLevel == 0.7)
-        expectSmooth(states(director).map(\.artistLevel), step: 0.02)
     }
 
     @Test func quietScoreIsCalm() {
@@ -410,21 +390,6 @@ import WaveCore
         #expect(states[0...(30 * 60)].allSatisfy { $0.fade == 1 })
         #expect(states.last?.fade == 0)
         expectSmooth(states.map(\.fade), step: 0.03)
-    }
-
-    /// The faint name on the water is gone before the credits come, so that it is never seen twice.
-    @Test(arguments: ["", "Slow Meridian"])
-    func artistMakesWayForTheCredits(title: String) {
-        let settings = SceneSettings(title: title, artist: "Night Ferry", artistStrength: 0.7)
-        let states = states(SceneDirector(score: Score(duration: 30), settings: settings))
-        let levels = states.map(\.artistLevel)
-
-        // It goes over the song's last second.
-        #expect(levels[29 * 60] == 0.7)
-        #expect(abs(levels[29 * 60 + 30] - 0.35) < 1e-5)
-        #expect(levels[(30 * 60)...].allSatisfy { $0 == 0 })
-        #expect(states.allSatisfy { $0.artistLevel == 0 || $0.creditsLevel == 0 })
-        expectSmooth(Array(levels[(29 * 60)...]), step: 0.02)
     }
 
     @Test(arguments: [15.0, 50, 300])

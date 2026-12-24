@@ -31,7 +31,6 @@ struct Scene {
     uint waveCount;
     /// How far the title is across the picture, 0...1, or below 0 when it is hidden.
     float titleProgress;
-    float artistLevel;
     /// In pixels.
     float pictureWidth;
 };
@@ -171,9 +170,6 @@ constant float3 titleColour = float3(0.74, 0.86, 1);
 /// Of all other lettering.
 constant float3 textColour = float3(0.62, 0.74, 1);
 
-/// Where the artist name rests, on the water.
-constant float2 artistPlace = float2(0.5, 0.53);
-
 /// How much of `p` a line of text covers, from a mip level of its texture, for a box `width` of the picture wide
 /// centred on `centre`.
 static float textCover(texture2d<float> text, float2 p, float2 centre, float width, float lod) {
@@ -199,20 +195,6 @@ static float3 title(float2 p, constant Scene &scene, texture2d<float> text) {
     float light = textCover(text, p, centre, width, sharpLevel(text, width, scene)) * 0.85
         + textCover(text, p, centre, width, log2(text.get_width() / 128.0)) * 0.4;
     return titleColour * light * (0.8 + scene.lightning * 0.5);
-}
-
-/// The artist name, moving a little with the water's swell.
-static float3 artistName(float2 p, float swell, constant Scene &scene, texture2d<float> text) {
-    const float width = 0.4;
-    float cover = textCover(text, p + swell * float2(0.004, 0.007), artistPlace, width, sharpLevel(text, width, scene));
-    return textColour * cover * scene.artistLevel;
-}
-
-/// How much of the waves' reflection shows: much less behind the artist name.
-static float behindArtist(float2 p, constant Scene &scene) {
-    float2 away = (p - artistPlace) / float2(0.19, 0.05);
-    away *= away;
-    return 1 - 0.88 * smoothstep(0.0, 0.3, scene.artistLevel) * exp(-dot(away, away));
 }
 
 // MARK: - Credits
@@ -300,7 +282,7 @@ static float3 skyPicture(float2 p, constant Scene &scene, Waves waves, texture2d
 }
 
 static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, Waves waves,
-                           texture2d<float> ink, texture2d<float> titleText, texture2d<float> artistText) {
+                           texture2d<float> ink, texture2d<float> titleText) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
     // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
@@ -314,16 +296,14 @@ static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rip
 
     float3 colour = clouds(reflected, 0.7, scene) * 0.85 * (1 - 0.3 * nearness);
     colour += float3(0.04, 0.09, 0.22) * max(0.0, swell) * 0.8 * (1 - 0.4 * nearness) * scene.brightness;
-    colour += waveLines(reflected, scene, waves) * 0.5 * (1 - nearness) * behindArtist(p, scene);
+    colour += waveLines(reflected, scene, waves) * 0.5 * (1 - nearness);
     colour += title(reflected, scene, titleText) * 0.4 * (1 - nearness);
     colour += ripples(place, scene, rippleList);
 
     // Ink is lost in the haze at the horizon.
     float clearness = smoothstep(0.0, 0.16, nearness);
     float4 light = inkLight(place, ink);
-    colour = colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness;
-    // Over the ink, so that it can always be read.
-    return colour + artistName(p, swell, scene, artistText);
+    return colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness;
 }
 
 /// Noise, 0..<1, that is different for every pixel and frame.
@@ -352,7 +332,7 @@ fragment float4 drawPicture(Corner in [[stage_in]],
     float2 p = in.place;
     Waves waves = { waveList, wavePointList };
     float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText)
-                                  : waterPicture(p, scene, rippleList, waves, ink, titleText, artistText);
+                                  : waterPicture(p, scene, rippleList, waves, ink, titleText);
 
     float2 fromMiddle = p - 0.5;
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;
