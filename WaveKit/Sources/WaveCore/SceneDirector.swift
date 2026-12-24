@@ -58,6 +58,10 @@ public struct FrameState: Equatable, Sendable {
     public var titleProgress: Float
     /// How strongly the artist name shows.
     public var artistLevel: Float
+    /// The artist name's return in the sky.
+    public var artistName: NameShowing
+    /// The song name's return under the water.
+    public var songName: NameShowing
     /// How strongly the credits show, 0...1.
     public var creditsLevel: Float
     /// Brightness of the whole picture, from 0 (dark) to 1.
@@ -70,6 +74,8 @@ public struct FrameState: Equatable, Sendable {
         loudness: Float = 0,
         titleProgress: Float = -1,
         artistLevel: Float = 0,
+        artistName: NameShowing = NameShowing(),
+        songName: NameShowing = NameShowing(),
         creditsLevel: Float = 0,
         fade: Float = 1
     ) {
@@ -79,6 +85,8 @@ public struct FrameState: Equatable, Sendable {
         self.loudness = loudness
         self.titleProgress = titleProgress
         self.artistLevel = artistLevel
+        self.artistName = artistName
+        self.songName = songName
         self.creditsLevel = creditsLevel
         self.fade = fade
     }
@@ -108,6 +116,7 @@ public struct SceneDirector: Sendable {
     private var waveCount = 1
     private let title: TitleSchedule
     private var hasTitle = false
+    private let artistTurns, songTurns: NameSchedule
     private let waveform: Waveform
     // Worked out in advance, as each depends on what came before it.
     private let drops: [[Drop]]
@@ -128,6 +137,10 @@ public struct SceneDirector: Sendable {
         waveform = score.waveform
 
         let seed = Self.seed(of: score)
+        artistTurns = NameSchedule(first: 29, every: 19, duration: score.duration,
+                                   x: 0.40...0.60, y: 0.84...0.87, seed: seed &+ 3)
+        songTurns = NameSchedule(first: 39, every: 29, duration: score.duration,
+                                 x: 0.40...0.60, y: 0.24...0.34, seed: seed &+ 4)
         var drops = [[Drop]](repeating: [], count: frameCount)
         Self.addNoteDrops(score, noteDetail: settings.noteDetail, seed: seed, to: &drops)
         Self.addHitDrops(score, seed: seed &+ 1, to: &drops)
@@ -150,6 +163,8 @@ public struct SceneDirector: Sendable {
     public func state(frame: Int) -> FrameState {
         let index = min(max(frame, 0), frameCount - 1)
         let time = Double(index) / Double(framesPerSecond)
+        // The names keep out of the title's way, when there is a title.
+        let crossings = hasTitle ? title.crossings : []
         return FrameState(
             drops: index == frame ? drops[index] : [],
             lightning: lightning[index],
@@ -157,6 +172,8 @@ public struct SceneDirector: Sendable {
             loudness: loudness[index],
             titleProgress: title.progress(at: time),
             artistLevel: artistLevel(at: time),
+            artistName: artistTurns.showing(at: time, avoiding: crossings),
+            songName: songTurns.showing(at: time, avoiding: crossings),
             creditsLevel: creditsLevel(at: time),
             fade: fade(at: time)
         )

@@ -356,6 +356,13 @@ import WaveCore
         #expect(director.waves(frame: 120).isEmpty)
     }
 
+    /// The names draw their places from sequences of their own, so these are as they were before there were names.
+    @Test func dropsAndLightningAreAsBefore() {
+        let director = SceneDirector(score: busyScore(), settings: SceneSettings())
+
+        #expect(dropsAndLightningHash(director) == 10_623_720_380_673_423_595)
+    }
+
     @Test func endsDark() {
         let director = SceneDirector(score: Score(duration: 30), settings: SceneSettings())
 
@@ -442,13 +449,7 @@ import WaveCore
     }
 
     @Test func sameEveryTime() {
-        let score = Score(
-            duration: 20,
-            notes: (0..<300).map { note(Double($0) / 16, pitch: Double(40 + $0 % 40)) },
-            kicks: (0..<60).map { HitEvent(time: Double($0) / 3, strength: 0.9) },
-            hits: (0..<80).map { HitEvent(time: Double($0) / 4, strength: 0.5) },
-            loudness: (0..<200).map { Float($0 % 7) / 7 },
-            waveform: Waveform(samples: (0..<20 * Waveform.rate).map { Int16($0 * 37 % 4001 - 2000) }))
+        let score = busyScore()
 
         let first = SceneDirector(score: score, settings: SceneSettings())
         let second = SceneDirector(score: score, settings: SceneSettings())
@@ -461,6 +462,40 @@ import WaveCore
         for frame in [0, 1, 30, 500, 1200] {
             #expect(first.waves(frame: frame) == second.waves(frame: frame))
         }
+    }
+
+    /// Notes, drums, other hits, loudness and sound, all at once.
+    private func busyScore() -> Score {
+        Score(
+            duration: 20,
+            notes: (0..<300).map { note(Double($0) / 16, pitch: Double(40 + $0 % 40)) },
+            kicks: (0..<60).map { HitEvent(time: Double($0) / 3, strength: 0.9) },
+            hits: (0..<80).map { HitEvent(time: Double($0) / 4, strength: 0.5) },
+            loudness: (0..<200).map { Float($0 % 7) / 7 },
+            waveform: Waveform(samples: (0..<20 * Waveform.rate).map { Int16($0 * 37 % 4001 - 2000) }))
+    }
+
+    /// An FNV-1a hash, a number at a time, of every frame's drops and lightning.
+    private func dropsAndLightningHash(_ director: SceneDirector) -> UInt64 {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        func mix(_ value: Double) {
+            hash = (hash ^ value.bitPattern) &* 0x100_0000_01B3
+        }
+        for state in states(director) {
+            mix(Double(state.drops.count))
+            for drop in state.drops {
+                mix(drop.x)
+                mix(drop.distance)
+                for value in [drop.radius, drop.amount, drop.colour.x, drop.colour.y, drop.colour.z] {
+                    mix(Double(value))
+                }
+                mix(drop.isInk ? 1 : 0)
+            }
+            mix(Double(state.lightning))
+            mix(Double(state.lightningPlace.x))
+            mix(Double(state.lightningPlace.y))
+        }
+        return hash
     }
 
     /// A steady 110 Hz tone.

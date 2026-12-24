@@ -15,6 +15,11 @@ struct TitleSchedule: Sendable {
         self.starts = starts
     }
 
+    /// The seconds during which the title is crossing.
+    var crossings: [ClosedRange<Double>] {
+        starts.map { $0...($0 + Self.crossing) }
+    }
+
     /// How far across the title is, 0...1, or -1 when it is not crossing.
     func progress(at time: Double) -> Float {
         guard let age = age(at: time) else { return -1 }
