@@ -115,20 +115,28 @@ Export once more.
   its own colour. The places are equally wide and between them fill the water, so they are not spaced as the notes are
   on a keyboard. A note that the song hardly uses shares the place of the nearest one that it does.
 - **The title:** it glides above the waves and rises slightly when the song is loud.
+- **The returning names:** so that a copy of your video still says whose it is, your name and the song's keep coming
+  back: yours dark in the sky, lit from behind by shafts of light, and the song's in pale letters lying flat under the
+  water. Each comes near the middle, at a slightly different place each time, shows in full for 5 seconds and goes
+  again. A name misses its turn, without moving the later ones, if the title is crossing then or if the song would end
+  before it had gone. A song shorter than 36.5 seconds is too short for either to return; the song's name needs 46.5
+  seconds, and in songs of 60 to 65.5 seconds the title's second crossing takes its only turn.
 
 ## The settings
 
 They are beside the picture, and you see each change straight away.
 
-- **Song:** the title that crosses the picture. Wavelight takes it from the file's tags, or else its name (WAV files
-  usually give the name). The title crosses about 3 seconds in and, in songs of a minute or more, again near the end.
-  Leave it empty for no title.
-- **Artist:** your name, shown faintly on the water and in the credits. Leave it empty for no name.
+- **Song:** the song's title. Wavelight takes it from the file's tags, or else its name (WAV files usually give the
+  name). It crosses the picture about 3 seconds in and, in songs of a minute or more, again near the end. It also
+  returns under the water, 39 seconds in and every 29 seconds after that. It is in the credits too. Leave it empty for
+  no title.
+- **Artist:** your name. It returns in the sky, 29 seconds in and every 19 seconds after that, and is in the credits.
+  Leave it empty for no name.
 - **Album:** for the credits. Wavelight takes it from the file's tags; if the file has none, it is what you last typed.
-- **SoundCloud:** your address, for the credits, such as `soundcloud.com/your-name`. You can paste it whole: it is
-  shown without `https://`, `www.`, a closing slash, or anything from a `?` on.
+- **SoundCloud:** your address, such as `soundcloud.com/your-name`. It shows in smaller letters under your name each
+  time that returns (on its own if there is no name), and in the credits. You can paste it whole: it is shown without
+  `https://`, `www.`, a closing slash, or anything from a `?` on.
 - **Font:** used for all the lettering. Four fonts come with the app, and any font on your Mac can be chosen.
-- **Name strength:** how strongly your name shows.
 - **Ink lingers:** how long a drop stays before it fades, from 0.3 to 4 seconds. Short suits busy songs; long suits
   slow ones.
 - **Waves:** how many waves there can be on the horizon at once, from 1 to 10: the one you are hearing, and up to nine
@@ -146,13 +154,14 @@ The song's title, your name, the album and your SoundCloud address come up in th
 another, in the chosen font. An empty one is left out, and the rest close up. A title too long to fit is made smaller.
 
 The picture runs on for 8 seconds after the song. It fades to black over the first 3 as the credits come up, they stay
-for 4, and they fade out over the last one. The faint name on the water goes over the song's last second, so that the
-two do not overlap. With all four empty, there are no credits, and the picture fades out over 3 seconds.
+for 4, and they fade out over the last one. The returning names have gone by the time the song ends, so they never
+overlap the credits. With all four empty, there are no credits, and the picture fades out over 3 seconds.
 
 ## Saving a video
 
 1. Press **Export** (⌘E).
-2. Choose **1080p** or **4K**, then **Export…**, and choose where to save.
+2. Choose **1080p** or **4K**, then **Export…**, and choose where to save. If the song title, your name or your
+   SoundCloud address is empty, a note here says that the video will not show it. You can still export.
 3. Wait. The Mac will not go to sleep by itself meanwhile, though the screen may. You can cancel with the **Cancel**
    button (Escape does nothing, so that one key cannot lose a long export), and nothing half-made is left behind.
 

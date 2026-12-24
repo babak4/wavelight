@@ -9,8 +9,13 @@ again: live playback and the 60-minute export. The score now keeps a copy of the
 which their memory figures do not include.
 
 **Since the blown waves and credits,** the drawing and export tests were run again on 23 December 2026, one at a time,
-with their limits unchanged, at load averages of 5 to 7 over the last minute. The export and drawing figures are from
+with their limits unchanged, at load averages of 5 to 7 over the last minute. The export figures are from
 these. Live playback and the 60-minute export have not been measured with either.
+
+**Since the returning artist and song names,** only the drawing test was run again, on 24 December 2026, three times
+over, on its own, at load averages of 2.2 to 2.5 over the last minute. The figures for drawing a picture are from
+these runs. Live playback and the 60-minute export have not been measured with the names, nor were the step of the
+simulation, the shorter exports or the analysis run again.
 
 - **Machine:** MacBook Air (Mac15,12), Apple M3, 16 GB, built-in 2560 x 1664 screen at 60 Hz.
 - **System:** macOS 26.7.3 (25G342), Xcode 27.2, Swift 6.4.2. All timings are from release builds.
@@ -111,12 +116,12 @@ The same command, with the filter `stepIsFastEnough` or `drawingIsFastEnough`. G
 | | |
 |---|---|
 | One step of the ink simulation | 0.38 ms |
-| Drawing a picture at 1080p, with 10 waves | 4.0 ms (4.1 ms with the credits full) |
-| Drawing a picture at 4K, with 10 waves | 15.7 ms (16.2 ms with the credits full) |
+| Drawing a picture at 1080p, with 10 waves | 4.0 ms (4.1 ms with the credits full, 4.4 ms with both names full) |
+| Drawing a picture at 4K, with 10 waves | 16.0 ms (16.4 ms with the credits full, 17.3 ms with both names full) |
 
-Each test was run on its own at load 5 to 7, the step twice and the drawing three times. The limits are 2 ms for a
-step, 6 ms at 1080p and 20 ms at 4K. Before the blown waves, with four lines of sound, drawing took 2.2 ms and 9.0 ms.
-At 4K, drawing and a step now take nearly the whole of a frame.
+The step was run twice on its own at load 5 to 7, and the drawing three times at load 2.2 to 2.5. The limits are 2 ms
+for a step, 6 ms at 1080p and 20 ms at 4K. Before the blown waves, with four lines of sound, drawing took 2.2 ms and
+9.0 ms. At 4K, drawing with both names showing now takes longer than a frame (16.7 ms) on its own.
 
 ## Analysis
 

@@ -47,6 +47,11 @@ struct ExportSheet: View {
             ? "3840 × 2160. Takes longer and makes a much larger file."
             : "1920 × 1080. Suits most uploads.")
             .foregroundStyle(.secondary)
+        if let missing = AppModel.missingNames(in: model.settings) {
+            Text(missing)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         buttons {
             Button("Cancel") { dismiss() }
                 .keyboardShortcut(.cancelAction)

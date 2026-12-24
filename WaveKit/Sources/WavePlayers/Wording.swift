@@ -1,5 +1,6 @@
 import Foundation
 import WaveAnalysis
+import WaveCore
 
 /// What the app says, and the name it suggests for a video.
 extension AppModel {
@@ -53,6 +54,18 @@ extension AppModel {
         default:
             "Something went wrong with this song. Try opening it again."
         }
+    }
+
+    /// What to say before an export about the names the video is to carry but cannot, being empty; nil if none is.
+    public static func missingNames(in settings: SceneSettings) -> String? {
+        // As the picture takes them: only spaces is empty, and so is an address with nothing left to show.
+        let shown = Credits(settings)
+        let names = [("song title", shown.title), ("artist name", shown.artist), ("SoundCloud address", shown.link)]
+        let empty = names.filter(\.1.isEmpty).map(\.0)
+        guard let last = empty.last else { return nil }
+        let isOne = empty.count == 1
+        let list = isOne ? last : empty.dropLast().joined(separator: ", ") + " and " + last
+        return "The \(list) \(isOne ? "is" : "are") empty, so the video will not show \(isOne ? "it" : "them")."
     }
 
     /// A share of the whole, from 0 to 1, as VoiceOver is to say it.

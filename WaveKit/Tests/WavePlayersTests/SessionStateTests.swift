@@ -293,6 +293,23 @@ import WaveTestSupport
         #expect(model.notice == nil)
     }
 
+    /// The album is not shown during the song, so it does not matter: it is empty throughout.
+    @Test func saysWhichNamesAreMissing() {
+        func missing(title: String = "Slow Meridian", artist: String = "Night Ferry",
+                     link: String = "soundcloud.com/night-ferry") -> String? {
+            AppModel.missingNames(in: SceneSettings(title: title, artist: artist, link: link))
+        }
+        #expect(missing() == nil)
+        #expect(missing(title: "") == "The song title is empty, so the video will not show it.")
+        #expect(missing(artist: "") == "The artist name is empty, so the video will not show it.")
+        #expect(missing(link: "") == "The SoundCloud address is empty, so the video will not show it.")
+        // Only spaces count as empty, and so does an address with nothing left to show.
+        #expect(missing(artist: "  ", link: "https://")
+            == "The artist name and SoundCloud address are empty, so the video will not show them.")
+        #expect(missing(title: " ", artist: "", link: "")
+            == "The song title, artist name and SoundCloud address are empty, so the video will not show them.")
+    }
+
     @Test func saysPerCent() {
         #expect(AppModel.perCent(0) == "0 per cent")
         #expect(AppModel.perCent(0.55) == "55 per cent")

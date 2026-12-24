@@ -6,8 +6,10 @@ Wavelight: a native Mac app (Swift, Metal, AVFoundation; macOS 15+, arm64 only) 
 - Spec: `docs/superpowers/specs/2026-12-22-wavelight-design.md`
 - Later spec: `docs/superpowers/specs/2026-12-23-live-waveform-and-note-columns-design.md`. It changes sections 5, 7 and
   10; where they disagree, it wins, over the mockup too.
-- Latest spec: `docs/superpowers/specs/2026-12-23-blown-waves-and-credits-design.md` (earlier waves blown into the
-  horizon, closing credits). It wins over both.
+- Later spec: `docs/superpowers/specs/2026-12-23-blown-waves-and-credits-design.md` (earlier waves blown into the
+  horizon, closing credits). It wins over both of those.
+- Latest spec: `docs/superpowers/specs/2026-12-24-recurring-names-design.md` (the artist and song names returning
+  through the song; its two mockups are in `reference/`). It wins over all of these, the night sea mockup included.
 - Approved mockup: `docs/superpowers/specs/reference/night-sea-mockup.html` (very long base64 lines near the top; skip
   lines over 5000 characters when reading it)
 - Measurements: `docs/measurements.md`
@@ -36,7 +38,7 @@ scripts/measure-live.sh <temporary folder>   # late frames in the real app, 5 mi
 
 | Where | What | Rule |
 |---|---|---|
-| `WaveKit/Sources/WaveCore` | score, settings, `SceneDirector` (what each frame shows), title timing, lightning limit | imports Foundation only |
+| `WaveKit/Sources/WaveCore` | score, settings, `SceneDirector` (what each frame shows), title timing, `NameSchedule` (when and where the names return), lightning limit | imports Foundation only |
 | `WaveKit/Sources/WaveAnalysis` | `SongFile`/`SongReader` (decoding), `SongAnalyser`, hit, drum and note finding | never imports Metal |
 | `WaveKit/Sources/WaveScene` | ink simulation, `SceneRenderer`, lettering, shaders, fonts | never imports AVFoundation |
 | `WaveKit/Sources/WavePlayers` | `LivePlayer`, `EngineOutput`, `Exporter`, `VideoWriter`, `AppModel` (the app's rules) | no SwiftUI |
