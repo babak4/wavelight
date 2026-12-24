@@ -206,6 +206,25 @@ flashing light. If your audience may be, say in the description that the video h
 
 Measurements of speed, memory and accuracy are in [docs/measurements.md](docs/measurements.md).
 
+## Licence
+
+Copyright 2026 Babak Tourani. Wavelight is free for noncommercial use, under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). In short (the licence itself is what counts):
+
+- You may use it, change it and share it, changed or not, for hobby projects and any other noncommercial purpose. Pass
+  on the licence and its `Required Notice` line with every copy.
+- You may not sell it, or use it commercially. That includes making videos with it to earn money, such as from adverts
+  or to promote music you sell.
+
+To use it commercially, ask for permission first by
+[opening an issue](https://github.com/babak4/wavelight/issues).
+
+The code can be read by anyone, but this is not an open source licence, because it does not allow commercial use.
+
+Contributions of code are not being accepted for now. Reports of problems are welcome.
+
+The fonts are not covered by this licence. They have their own, below.
+
 ## Fonts
 
 The four fonts that come with Wavelight are used under the
