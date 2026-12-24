@@ -32,7 +32,7 @@ struct ArtistLayout {
     /// The font size of the address, as a share of the picture's height.
     let addressHeight: Float
 
-    /// How far above the place the light comes from.
+    /// How far above the place the light comes from: `shaftSource` in Scene.metal.
     private static let sourceHeight: Float = 0.01
 
     init(name: TextLine, address: TextLine) {

@@ -338,6 +338,20 @@ import WaveCore
             print("Drawing at \(width)x\(height) with credits takes \(time * 1000) ms of GPU time")
             #expect(time < limit)
         }
+
+        // With both names in full instead, the song name about as wide as it gets.
+        let named = SceneSettings(title: "Slow Meridian Nights", artist: "Night Ferry", link: "soundcloud.com/night-ferry")
+        stage.renderer.updateLook(settings: named)
+        stage.renderer.prepare(linger: 1, at: 603, states: { frame in
+            var state = director.state(frame: frame)
+            (state.artistName, state.songName) = (artistInFull, songInFull)
+            return state
+        }, waves: director.waves)
+        for (width, height, limit) in [(1920, 1080, 0.006), (3840, 2160, 0.020)] {
+            let time = stage.drawingTime(width: width, height: height)
+            print("Drawing at \(width)x\(height) with both names takes \(time * 1000) ms of GPU time")
+            #expect(time < limit)
+        }
     }
 }
 

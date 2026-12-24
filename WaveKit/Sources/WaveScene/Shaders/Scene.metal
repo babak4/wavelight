@@ -89,6 +89,18 @@ struct ArtistName {
     texture2d<float> name, address, shafts;
 };
 
+/// The song name as it returns under the water.
+struct SongShowing {
+    /// The middle of it in the picture.
+    float2 place;
+    /// Of its box there, as a share of the picture's.
+    float width;
+    /// How far the swell bends it, 0...1: less for small letters.
+    float bend;
+    /// How strongly it shows, 0...1.
+    float level;
+};
+
 struct Ripple {
     float3 colour;
     /// On the water.
@@ -312,11 +324,10 @@ static float creditCover(float2 p, constant CreditLine &line, constant Scene &sc
     return textCover(text, p, float2(0.5, line.centre), line.width, sharpLevel(text, line.width, scene)) * line.level;
 }
 
-/// As `textCover`, from a whole mip level, but smooth where that shows the texels of so coarse a level as squares:
-/// a cubic B-spline through them, taken from 4 linear samples.
-static float softCover(texture2d<float> text, float2 p, float2 centre, float width, uint mip) {
-    float2 q = (p - centre) / float2(width, width * textHeight) + 0.5;
-    if (any(q < 0) || any(q > 1)) { return 0; }
+/// How much of a place in a line of text's box, 0...1 from left to right and from the bottom up, the text covers, from
+/// a whole mip level, but smooth where that shows the texels of so coarse a level as squares: a cubic B-spline through
+/// them, taken from 4 linear samples.
+static float softText(texture2d<float> text, float2 q, uint mip) {
     float2 size = float2(text.get_width(mip), text.get_height(mip));
     float2 at = float2(q.x, 1 - q.y) * size - 0.5;
     float2 first = floor(at), t = at - first, t2 = t * t, t3 = t2 * t;
@@ -328,6 +339,13 @@ static float softCover(texture2d<float> text, float2 p, float2 centre, float wid
         + text.sample(mipped, float2(b.x, a.y), level(mip)).r * high.x * low.y
         + text.sample(mipped, float2(a.x, b.y), level(mip)).r * low.x * high.y
         + text.sample(mipped, b, level(mip)).r * high.x * high.y;
+}
+
+/// As `textCover`, but smooth as `softText` is.
+static float softCover(texture2d<float> text, float2 p, float2 centre, float width, uint mip) {
+    float2 q = (p - centre) / float2(width, width * textHeight) + 0.5;
+    if (any(q < 0) || any(q > 1)) { return 0; }
+    return softText(text, q, mip);
 }
 
 /// What the song is and where to hear it, as the picture ends: its title, glowing, artist name, album and address.
@@ -350,6 +368,41 @@ static float3 credits(float2 p, constant Scene &scene, constant CreditLine *line
 }
 
 // MARK: - Water
+
+/// How far away the water at a height in the picture is, which is how small things there look. This and `waterPlace`
+/// are the perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
+static float waterScale(float height) {
+    return 1 / ((horizon - height) / horizon + 0.45);
+}
+
+/// The place on the water that shows at `p` in the picture.
+static float2 waterPlace(float2 p) {
+    float scale = waterScale(p.y);
+    return float2(0.5 + (p.x - 0.5) * scale / 2.222, (scale - 0.6897) / 1.5326);
+}
+
+/// The song name, pale and lying flat beneath the water at `place`, which shows at `p`: its light, and in alpha how
+/// much its letters cover.
+static float4 songName(float2 p, float2 place, float swell, constant Scene &scene, constant SongShowing &song,
+                       texture2d<float> text) {
+    if (song.level <= 0) { return 0; }
+    // Its box on the water. In the middle it looks as wide as asked for, and 1.04 times as high as if it stood upright.
+    float scale = waterScale(song.place.y);
+    float2 size = float2(song.width * scale / 2.222,
+                         1.04 * song.width * textHeight * scale * scale / (horizon * 1.5326));
+    float2 bent = p + swell * float2(0.016, 0.030) * song.bend;
+    float2 q = (waterPlace(bent) - waterPlace(song.place)) / size + 0.5;
+    if (any(q < 0) || any(q > 1)) { return 0; }
+
+    float letters = text.sample(mipped, float2(q.x, 1 - q.y), level(sharpLevel(text, song.width, scene))).r;
+    // The mip level with about 256 texels to the picture's width.
+    float softLetters = softText(text, q, uint(max(round(log2(text.get_width() / (256 * song.width))), 0.0)));
+    // Noise takes long to work out, so it is left out where there is nothing to light.
+    if (letters <= 0 && softLetters <= 0) { return 0; }
+    float dapple = 0.72 + 0.6 * layeredNoise(place * float2(16, 22) - scene.time * float2(0.3, 0.2));
+    float3 light = float3(0.60, 0.76, 1) * (letters * 0.62 * dapple + softLetters * 0.16);
+    return float4(light, letters) * song.level;
+}
 
 /// Rings that widen around whatever has just landed.
 static float3 ripples(float2 place, constant Scene &scene, constant Ripple *list) {
@@ -389,29 +442,33 @@ static float3 skyPicture(float2 p, constant Scene &scene, Waves waves, texture2d
 }
 
 static float3 waterPicture(float2 p, constant Scene &scene, constant Ripple *rippleList, Waves waves,
-                           texture2d<float> ink, texture2d<float> titleText, ArtistName artist) {
+                           texture2d<float> ink, texture2d<float> titleText, ArtistName artist,
+                           constant SongShowing &song) {
     // 0 at the horizon to 1 at the bottom of the picture.
     float nearness = (horizon - p.y) / horizon;
-    // The perspective, which `place(of:)` in FluidSimulation.swift works out with the same numbers.
-    float scale = 1 / (nearness + 0.45);
-    float2 place = float2(0.5 + (p.x - 0.5) * scale / 2.222, (scale - 0.6897) / 1.5326);
+    float2 place = waterPlace(p);
 
     float swell = layeredNoise(place * float2(14, 26) + scene.time * float2(0.25, -0.5)) - 0.5;
     // What the water reflects here.
     float2 reflected = float2(p.x + swell * 0.035 * (0.3 + nearness),
                               2 * horizon - p.y + swell * 0.07 * (0.2 + nearness));
 
+    // With the 0.85, the 0.7 has the water reflect the name's light at 0.6 of its brightness, as in the approved
+    // mockup.
     float3 colour = cloudsAndArtist(reflected, 0.7, artist.showing.reflection, scene, artist)
         * 0.85 * (1 - 0.3 * nearness);
     colour += float3(0.04, 0.09, 0.22) * max(0.0, swell) * 0.8 * (1 - 0.4 * nearness) * scene.brightness;
     colour += waveLines(reflected, scene, waves) * 0.5 * (1 - nearness);
     colour += title(reflected, scene, titleText) * 0.4 * (1 - nearness);
+    float4 name = songName(p, place, swell, scene, song, titleText);
+    colour += name.rgb;
     colour += ripples(place, scene, rippleList);
 
     // Ink is lost in the haze at the horizon.
     float clearness = smoothstep(0.0, 0.16, nearness);
     float4 light = inkLight(place, ink);
-    return colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness;
+    // It is thinner over the song name, so that the letters show through.
+    return colour * (1 - light.a * 0.6 * clearness) + light.rgb * clearness * (1 - 0.35 * name.a);
 }
 
 /// Noise, 0..<1, that is different for every pixel and frame.
@@ -433,6 +490,7 @@ fragment float4 drawPicture(Corner in [[stage_in]],
                             constant float *wavePointList [[buffer(3)]],
                             constant CreditLine *creditList [[buffer(4)]],
                             constant ArtistShowing &artistShowing [[buffer(5)]],
+                            constant SongShowing &song [[buffer(6)]],
                             texture2d<float> ink [[texture(0)]],
                             texture2d<float> titleText [[texture(1)]],
                             texture2d<float> artistText [[texture(2)]],
@@ -443,7 +501,7 @@ fragment float4 drawPicture(Corner in [[stage_in]],
     Waves waves = { waveList, wavePointList };
     ArtistName artist = { artistShowing, artistText, linkText, shafts };
     float3 colour = p.y > horizon ? skyPicture(p, scene, waves, titleText, artist)
-                                  : waterPicture(p, scene, rippleList, waves, ink, titleText, artist);
+                                  : waterPicture(p, scene, rippleList, waves, ink, titleText, artist, song);
 
     float2 fromMiddle = p - 0.5;
     colour *= 1 - dot(fromMiddle, fromMiddle) * 0.55;

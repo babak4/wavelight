@@ -260,7 +260,7 @@ public final class SceneRenderer {
             pictureWidth: Float(texture.width)
         )
         let credits = creditLines(level: state.creditsLevel)
-        var artistName = artistShowing(in: state)
+        var artistName = artistShowing(in: state), songName = songShowing(in: state)
         // Metal does not accept an empty list.
         if ripples.isEmpty { ripples.append(Ripple(colour: SIMD3(), place: SIMD2(), radius: 0)) }
 
@@ -271,6 +271,7 @@ public final class SceneRenderer {
         encoder.setFragmentBuffer(pointBuffer, offset: 0, index: 3)
         encoder.setFragmentBytes(credits, length: credits.count * MemoryLayout<CreditLine>.stride, index: 4)
         encoder.setFragmentBytes(&artistName, length: MemoryLayout<ArtistShowing>.stride, index: 5)
+        encoder.setFragmentBytes(&songName, length: MemoryLayout<SongShowing>.stride, index: 6)
         encoder.setFragmentTexture(simulation.ink, index: 0)
         encoder.setFragmentTexture(title.texture ?? noText, index: 1)
         encoder.setFragmentTexture(artist.texture ?? noText, index: 2)
@@ -316,6 +317,19 @@ public final class SceneRenderer {
         )
     }
 
+    /// The song name as it returns under the water.
+    private func songShowing(in state: FrameState) -> SongShowing {
+        let size: Float = 0.066, showing = state.songName
+        let width = NameLayout.boxWidth(size: size, of: title)
+        return SongShowing(
+            // Its near side is wider than its middle.
+            place: SIMD2(NameLayout.kept(showing.place.x, width: 1.08 * width * title.inkWidth), showing.place.y),
+            width: width,
+            bend: min(width * NameLayout.letters * title.shrink / size, 1),
+            level: title.texture == nil ? 0 : showing.level
+        )
+    }
+
     /// How bright the sky and water are. At 0.8, where most of a song's fuller passages lie, they are as in the
     /// mockup, and the loudest are less than a quarter brighter than silence.
     private static func brightness(loudness: Float) -> Float {
@@ -352,10 +366,16 @@ private struct CreditLine {
     var centre, width, level: Float
 }
 
+/// As the structure in Scene.metal, whose `ArtistLayout` is in NameLayout.swift.
 private struct ArtistShowing {
     var layout: ArtistLayout
     var place: SIMD2<Float>
     var level, light, reflection: Float
+}
+
+private struct SongShowing {
+    var place: SIMD2<Float>
+    var width, bend, level: Float
 }
 
 private struct Ripple {

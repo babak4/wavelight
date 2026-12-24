@@ -444,14 +444,17 @@ struct Area {
 }
 
 extension Picture {
-    /// What holds all the pixels in some rows that differ plainly from another picture's, or nil if none do.
-    func area(changedFrom other: Picture, rows: Range<Double>) -> Area? {
+    /// What holds all the pixels in some rows and columns that differ from another picture's by more than a sum of red,
+    /// green and blue, or nil if none do.
+    func area(
+        changedFrom other: Picture, rows: Range<Double>, columns: Range<Double> = 0..<1, by least: Int = 30
+    ) -> Area? {
         var left = width, right = -1, top = height, bottom = -1
         for row in Int(rows.lowerBound * Double(height))..<Int(rows.upperBound * Double(height)) {
-            for column in 0..<width {
+            for column in Int(columns.lowerBound * Double(width))..<Int(columns.upperBound * Double(width)) {
                 let pixel = (row * width + column) * 4
                 let change = (0..<3).reduce(0) { $0 + abs(Int(bytes[pixel + $1]) - Int(other.bytes[pixel + $1])) }
-                guard change > 30 else { continue }
+                guard change > least else { continue }
                 left = min(left, column)
                 right = max(right, column)
                 top = min(top, row)
