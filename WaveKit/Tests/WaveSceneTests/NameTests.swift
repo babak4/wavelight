@@ -85,7 +85,8 @@ let artistInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.855))
         let far = columns.enumerated().filter { abs((Double($0.offset) + 0.5) / Double(columns.count) - 0.5) > 0.45 }
         let most = Double(far.map(\.element).max()!) / Double(3 * 255 * named.height)
         #expect(most < 0.05, "A column far from it is brighter by \(most)")
-        #expect(named.brightness - bare.brightness < 0.05)
+        // The approved mockup's own light brightens the whole picture by 0.068.
+        #expect(named.brightness - bare.brightness < 0.075)
         // There is light to stay there.
         #expect(named.greatestRise(from: bare) > 0.15)
     }

@@ -277,8 +277,7 @@ static float3 cloudsAndArtist(float2 p, float lit, float shows, constant Scene &
     constant ArtistLayout &layout = artist.showing.layout;
     float2 fromPlace = p - artist.showing.place;
     float halfInk = max(layout.nameInk, layout.addressInk) / 2;
-    // Narrower than in the mockup, so that the light does not brighten the picture as a whole.
-    float2 away = fromPlace * float2(3.0 * min(1.0, 0.19 / halfInk), 7.3);
+    float2 away = fromPlace * float2(2.3 * min(1.0, 0.19 / halfInk), 5.5);
     float glow = exp(-dot(away, away) * 1.5) * (0.42 + 0.38 * behind.edge + 0.3 * (1 - behind.cover));
     colour += float3(0.36, 0.46, 1) * glow * light * 0.47;
 
