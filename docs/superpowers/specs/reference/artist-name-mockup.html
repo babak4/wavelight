@@ -1,0 +1,35 @@
+<!DOCTYPE html><html lang="en-GB"><meta charset="utf-8"><title>Artist name: light shafts (approved)</title><body style="background:#222;color:#eee;font-family:system-ui;max-width:1280px;margin:20px auto">
+<style>
+@font-face{font-family:JostM;src:url("../../../../WaveKit/Sources/WaveScene/Fonts/Jost.ttf");font-weight:100 900}
+.sky .option{display:block;padding:14px;margin-bottom:18px}.sky canvas{width:100%;aspect-ratio:16/9;display:block;border-radius:6px;background:#050a1e}
+.sky h3{margin:10px 0 2px}.sky p{margin:0}
+</style>
+<h2>Artist name: light shafts (approved)</h2>
+<p class="subtitle">Plays an 11-second loop: dark sky, the light swells, the name holds for 5 s, then fades. Sky, clouds and water are drawn as the app draws them; waves and ink are stand-ins.</p>
+<div class="options sky" style="display:block">
+<div class="option" data-choice="c"><canvas data-mode="2"></canvas><h3>C. Light shafts</h3><p>Soft rays stream outwards from behind the letters.</p></div>
+</div>
+<script>(async()=>{
+const FS="#version 300 es\nprecision highp float;\nuniform float T, level, mode, W; uniform vec2 place; uniform sampler2D txt;\nout vec4 o;\nconst float HZ=0.6, AS=16./9.;\nfloat hash(vec2 p){p-=1024.*floor(p/1024.);p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}\nfloat noise(vec2 p){vec2 c=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(hash(c),hash(c+vec2(1,0)),f.x),mix(hash(c+vec2(0,1)),hash(c+vec2(1,1)),f.x),f.y);}\nfloat fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*noise(p);p=p*2.03+vec2(17.1,9.2);a*=.5;}return s;}\nconst float BW=0.56;\nfloat cover(vec2 p,float lod){vec2 q=(p-place)/vec2(BW,BW*AS/4.)+.5;if(any(lessThan(q,vec2(0)))||any(greaterThan(q,vec2(1))))return 0.;return textureLod(txt,vec2(q.x,1.-q.y),lod).r;}\nfloat soft(vec2 p,float r,float lod){float s=0.;for(int i=0;i<12;i++){float a=float(i)*2.399;float d=r*sqrt((float(i)+.5)/12.);s+=cover(p+vec2(cos(a),sin(a)*AS)*d,lod);}return s/12.;}\nvec3 sky(vec2 p){\n  float broad=fbm(p*vec2(2.2,4.2)+vec2(T*.018,0)),fine=fbm(p*vec2(4.5,8.)-vec2(T*.012,3.));\n  float cov=smoothstep(.32,.75,broad*.7+fine*.35);\n  vec3 c=mix(vec3(.014,.034,.135),vec3(.030,.062,.20),cov)*1.15;\n  float edge=1.-smoothstep(.3,.75,abs(cov-.45)*2.);\n  vec2 a=(p-place)*vec2(2.3,mode==2.?5.5:4.6);\n  float glow=exp(-dot(a,a)*1.5);\n  float body=.42+.38*edge+.3*(1.-cov);\n  float lod=max(log2(2048./(BW*W))-.3,0.);\n  float t=cover(p,lod);\n  vec3 L=vec3(.36,.46,1.);\n  if(mode==0.){ c+=L*glow*body*level*.95; c=mix(c,vec3(.008,.016,.06),t*min(level*1.25,1.)*.96); }\n  else if(mode==1.){ float h=soft(p,.006,1.5), wide=soft(p,.022,3.);\n    c+=L*glow*body*level*.42; c+=vec3(.62,.76,1.)*(h*1.15+wide*.55)*level;\n    c=mix(c,vec3(.008,.016,.06),t*min(level*1.25,1.)*.97); }\n  else { vec2 src=place+vec2(0,.01); float s=0.,wt=0.; float j=hash(p*977.);\n    for(int i=0;i<22;i++){float k=(float(i)+j)/22.;float w=1.-k;vec2 q=mix(p,src+(p-src)*.45,k);s+=cover(q,2.)*w;wt+=w;}\n    c+=L*glow*body*level*.55; c+=vec3(.5,.66,1.)*(s/wt)*1.5*level*(.75+.5*fbm(p*vec2(9,5)+T*.15));\n    c=mix(c,vec3(.008,.016,.06),t*min(level*1.25,1.)*.96); }\n  return c+vec3(.02,.05,.13)*exp(-(p.y-HZ)*14.);\n}\nvec3 waves(vec2 p){vec3 c=vec3(0);for(int i=0;i<5;i++){float g=float(i)/5.;float m=HZ+.1*pow(1.-g,1.5),r=.06*(1.-.8*g)*(i==0?1.:.5);\n  float x=p.x+g*.2,reach=pow(max(0.,sin(3.14159*clamp(p.x,0.,1.))),.6);\n  float h=m+r*reach*(sin(x*19.+T*1.3+g*7.)*.6+sin(x*33.-T*1.9+g*3.)*.4);float d=abs(p.y-h);\n  c+=mix(vec3(.25,.95,.95),vec3(.62,.38,1),g)*(exp(-d*d*110000./(1.+6.*g))*.85+exp(-d*46.)*.1*(1.-g))*(i==0?1.:.42*pow(1.-g,1.5));}return c*.8;}\nvec3 ink(vec2 p){vec3 c=vec3(0);for(int i=0;i<5;i++){float f=float(i);float cyc=T/3.2+f*.37;float n=floor(cyc),a=fract(cyc);\n  vec2 at=vec2(.12+.19*f+.05*(hash(vec2(n,f))-.5),.12+.33*hash(vec2(f,n+3.)));float sc=mix(1.25,.5,at.y/.6);\n  vec2 d=(p-at)*vec2(AS,2.2)/sc;d+=(vec2(fbm(p*9.+f*5.+T*.2),fbm(p*9.+f*9.-T*.2))-.5)*.16*a;\n  vec3 k=i==0?vec3(1,.36,.04):i==1?vec3(1,.1,.36):i==2?vec3(.72,.16,1):i==3?vec3(.16,.5,1):vec3(.06,.95,.85);\n  c+=k*exp(-dot(d,d)*(170./(1.+4.*a)))*exp(-a*2.6)*smoothstep(0.,.04,a);}return c;}\nvoid main(){vec2 p=gl_FragCoord.xy/vec2(W,W/AS);vec3 c;\n if(p.y>HZ)c=sky(p)+waves(p);\n else{float n=(HZ-p.y)/HZ,sc=1./(n+.45);vec2 pl=vec2(.5+(p.x-.5)*sc/2.222,(sc-.6897)/1.5326);\n  float sw=fbm(pl*vec2(14,26)+T*vec2(.25,-.5))-.5;vec2 r=vec2(p.x+sw*.035*(.3+n),2.*HZ-p.y+sw*.07*(.2+n));\n  c=sky(r)*.6*(1.-.3*n)+vec3(.04,.09,.22)*max(0.,sw)*.8+waves(r)*.5*(1.-n)+ink(p);}\n vec2 m=p-.5;c*=1.-dot(m,m)*.55;c+=(hash(gl_FragCoord.xy+fract(T)*91.)-.5)/200.;\n o=vec4(pow(max(c,0.),vec3(.88)),1);}";
+const VS="#version 300 es\nvoid main(){vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);gl_Position=vec4(p,0,1);}";
+try{await document.fonts.load('300 200px JostM')}catch(e){}
+const t=document.createElement('canvas');t.width=2048;t.height=512;const x=t.getContext('2d');
+x.fillStyle='#000';x.fillRect(0,0,2048,512);x.fillStyle='#fff';x.textAlign='center';
+const line=(s,size,y,w,gap)=>{x.font=w+' '+size+'px JostM, sans-serif';let tot=-gap;for(const c of s)tot+=x.measureText(c).width+gap;let at=1024-tot/2;x.textAlign='left';for(const c of s){x.fillText(c,at,y);at+=x.measureText(c).width+gap}};
+line('Artist Name',220,275,400,24);line('soundcloud.com/your-name',84,410,400,8);
+const q=new URLSearchParams(location.search).get('t');
+const smooth=(a,b,v)=>{v=Math.min(Math.max((v-a)/(b-a),0),1);return v*v*(3-2*v)};
+const runs=[...document.querySelectorAll('.sky canvas')].map(c=>{c.width=1280;c.height=720;const g=c.getContext('webgl2',{preserveDrawingBuffer:true});
+if(!g){c.replaceWith('This browser cannot show the mockup (no WebGL 2).');return()=>{}}
+const pr=g.createProgram();for(const [k,s] of [[g.VERTEX_SHADER,VS],[g.FRAGMENT_SHADER,FS]]){const h=g.createShader(k);g.shaderSource(h,s);g.compileShader(h);if(!g.getShaderParameter(h,g.COMPILE_STATUS))document.body.append(g.getShaderInfoLog(h));g.attachShader(pr,h)}
+g.linkProgram(pr);g.useProgram(pr);g.bindTexture(g.TEXTURE_2D,g.createTexture());g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,t);g.generateMipmap(g.TEXTURE_2D);
+g.texParameteri(g.TEXTURE_2D,g.TEXTURE_MIN_FILTER,g.LINEAR_MIPMAP_LINEAR);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
+const u=n=>g.getUniformLocation(pr,n);g.uniform1f(u('mode'),+c.dataset.mode);g.uniform1f(u('W'),1280);const uT=u('T'),uL=u('level'),uP=u('place');
+return T=>{const n=Math.floor(T/11),a=T-n*11-1.5;const env=smooth(0,1,a)*(1-smooth(6,7.5,a));
+const surge=1+.3*Math.exp(-Math.max(a-.7,0)*2.2);const fl=.93+.07*Math.sin(a*5.3+n)*Math.sin(a*8.9+2*n);
+const r=k=>{const v=Math.sin((n+1)*k)*43758.5;return v-Math.floor(v)};
+g.uniform1f(uT,T+40);g.uniform1f(uL,env*surge*fl*.85);g.uniform2f(uP,.5+(r(12.9)-.5)*.2,.845+(r(78.2)-.5)*.05);g.drawArrays(g.TRIANGLES,0,3)}});
+if(q!==null){runs.forEach(f=>f(+q));return}
+const s=performance.now();const go=()=>{const T=(performance.now()-s)/1000;runs.forEach(f=>f(T));requestAnimationFrame(go)};go();
+})()</script>
+</body></html>
