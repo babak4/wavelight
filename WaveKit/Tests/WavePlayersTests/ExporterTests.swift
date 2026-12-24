@@ -122,6 +122,47 @@ import WaveTestSupport
         }
     }
 
+    /// The names that return are in the video as they are in the live picture, and at the same time. Where a name
+    /// shows, the video is far nearer to the live picture of its own frame than to that one without the name, or to
+    /// one a second off.
+    @Test func namesLookLikeTheLivePicture() async throws {
+        // The sound plays no part here, so a short one will do.
+        let bench = try await Bench(.sequence(seconds: 2))
+        // Just long enough for the song name's first turn, at 39 s. There is nothing else to draw, as compression
+        // takes too much from a busy picture.
+        let score = Score(duration: 46.5)
+        let settings = SceneSettings(title: "Slow Meridian", artist: "Artist Name", link: "soundcloud.com/your-name")
+        try await Exporter().export(song: bench.song, score: score, settings: settings, size: .preview,
+                                    to: bench.out) { _ in }
+        func live(_ settings: SceneSettings, at frame: Int) throws -> [UInt8] {
+            // With no ink, the picture is the same without playing up to it.
+            try livePicture(score, settings, frame: frame, size: .preview, playedFrom: frame)
+        }
+
+        // The artist name is held at 31 s, and the song name at 41 s.
+        for frame in [31 * 60, 41 * 60] {
+            let shown = try await shownPicture(in: bench.out, frame: frame, size: .preview)
+            let own = try live(settings, at: frame), bare = try live(SceneSettings(), at: frame)
+            #expect(difference(shown, own, over: 0..<own.count / 4) < 0.008, "frame \(frame)")
+
+            // Where the name is. The song name covers so little that the whole picture passes without it.
+            let named = (0..<own.count / 4).filter { pixel in
+                (0..<3).reduce(0) { $0 + abs(Int(own[pixel * 4 + $1]) - Int(bare[pixel * 4 + $1])) } >= 60
+            }
+            try #require(!named.isEmpty, "No name at frame \(frame)")
+            let off = difference(shown, own, over: named)
+            let others = [
+                ("without the name", bare),
+                ("a second earlier", try live(settings, at: frame - 60)),
+                ("a second later", try live(settings, at: frame + 60)),
+            ]
+            for (which, other) in others {
+                let further = difference(shown, other, over: named)
+                #expect(off < further / 2, "frame \(frame): \(off), and \(further) from the one \(which)")
+            }
+        }
+    }
+
     @Test func cancelLeavesNothing() async throws {
         let bench = try await Bench(.sequence(seconds: 20))
         try Data("an earlier export".utf8).write(to: bench.out)
@@ -325,11 +366,21 @@ func busyScore(duration: Double) -> Score {
     )
 }
 
-/// The red, green, blue and unused bytes that an sRGB layer would show.
-private func livePicture(_ score: Score, _ settings: SceneSettings, frame: Int, size: VideoSize) throws -> [UInt8] {
+/// How much two pictures differ in red, green and blue, 0...1, on average over some of their pixels.
+private func difference(_ first: [UInt8], _ second: [UInt8], over pixels: some Collection<Int>) -> Double {
+    var sum = 0
+    for pixel in pixels {
+        for channel in pixel * 4..<pixel * 4 + 3 { sum += abs(Int(first[channel]) - Int(second[channel])) }
+    }
+    return Double(sum) / Double(pixels.count * 3 * 255)
+}
+
+/// The red, green, blue and unused bytes that an sRGB layer would show, after playing from a frame.
+private func livePicture(_ score: Score, _ settings: SceneSettings, frame: Int, size: VideoSize,
+                         playedFrom start: Int = 0) throws -> [UInt8] {
     let device = try #require(MTLCreateSystemDefaultDevice())
     let renderer = try SceneRenderer(device: device)
-    renderer.prepare(SceneDirector(score: score, settings: settings), settings: settings, at: 0)
+    renderer.prepare(SceneDirector(score: score, settings: settings), settings: settings, at: start)
     renderer.advance(to: frame)
 
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(

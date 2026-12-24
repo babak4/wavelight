@@ -64,6 +64,34 @@ import WaveCore
         }
     }
 
+    /// The flicker hides the light's one rise and one fall, so it is averaged out first: over 105 frames, or 1.75 s,
+    /// in which the slower part of it comes round once.
+    @Test func lightRisesOnceAndFallsOnce() {
+        let names = names(director(600)), window = 105
+
+        for (showings, starts) in [(names.map(\.artist), Self.artistTurns), (names.map(\.song), Self.songTurns)] {
+            for start in starts {
+                // With dark on both sides of the turn.
+                let first = Int(start) * 60
+                let light = showings[(first - window)..<(first + 450 + window)].map(\.light)
+                let average = (0...(light.count - window)).map { light[$0..<($0 + window)].reduce(0, +) / Float(window) }
+                let top = average.max()!
+                let peak = average.firstIndex(of: top)!
+
+                #expect(average.first == 0 && average.last == 0 && top > 1)
+                // Going up to the peak it never drops back, nor going down from it climbs again.
+                for side in [Array(average[...peak]), average[peak...].reversed()] {
+                    var highest: Float = 0, drop: Float = 0
+                    for value in side {
+                        highest = max(highest, value)
+                        drop = max(drop, highest - value)
+                    }
+                    #expect(drop < 0.005, "It turns back by \(drop) in the turn at \(start) s")
+                }
+            }
+        }
+    }
+
     @Test func placesVaryWithinTheirRanges() {
         let names = names(director(600, title: ""))
 

@@ -193,7 +193,8 @@ let songInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.29))
         let (named, bare) = pictures(state, text: SceneSettings(title: title.text), on: try Stage(),
                                      without: \.songName)
 
-        // Any light counts, however faint.
+        // Any light counts here, however faint. On some other frames, and with other titles, the faint halo around the
+        // letters reaches a little past 0.9, to 0.906 at most seen, while the letters themselves stay within it.
         let lit = try #require(named.area(changedFrom: bare, rows: 0..<1, by: 3))
         #expect(lit.x.lowerBound >= 0.1 && lit.x.upperBound <= 0.9, "\(lit)")
     }
@@ -255,9 +256,11 @@ let songInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.29))
 
     // MARK: - Both
 
-    /// At 31 s the artist name shows, and at 41 s the song name.
-    @Test(arguments: [31, 41])
-    func namesAreTheSameAfterAScrub(second: Int) throws {
+    /// At 31 s the artist name shows, and at 41 s the song name. Ink is slightly different after starting part of
+    /// the way through, so with notes only the sky is sure to be the same after playing through. Without them the whole
+    /// picture is, the song name in the water too.
+    @Test(arguments: [31, 41], [true, false])
+    func namesAreTheSameAfterAScrub(second: Int, inked: Bool) throws {
         var song = busySong
         song.duration = 120
         song.notes = busySong.notes.map { note in
@@ -265,6 +268,7 @@ let songInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.29))
             later.time += 30
             return later
         }
+        if !inked { song.notes = [] }
         let text = SceneSettings(title: "Slow Meridian", artist: "Artist Name", link: "soundcloud.com/your-name")
         let director = SceneDirector(score: song, settings: text), frame = second * framesPerSecond
         let state = director.state(frame: frame)
@@ -280,7 +284,11 @@ let songInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.29))
 
         let picture = prepared.picture()
         #expect(returned.picture() == picture)
-        #expect(played.picture().sky == picture.sky)
+        if inked {
+            #expect(played.picture().sky == picture.sky)
+        } else {
+            #expect(played.picture() == picture)
+        }
     }
 }
 
