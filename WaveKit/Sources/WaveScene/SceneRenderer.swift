@@ -322,8 +322,8 @@ public final class SceneRenderer {
         let size: Float = 0.066, showing = state.songName
         let width = NameLayout.boxWidth(size: size, of: title)
         return SongShowing(
-            // Its near side is wider than its middle.
-            place: SIMD2(NameLayout.kept(showing.place.x, width: 1.08 * width * title.inkWidth), showing.place.y),
+            // Its near side is wider than its middle, and spreads from the middle of the picture.
+            place: SIMD2(NameLayout.kept(showing.place.x, width: 1.14 * width * title.inkWidth), showing.place.y),
             width: width,
             bend: min(width * NameLayout.letters * title.shrink / size, 1),
             level: title.texture == nil ? 0 : showing.level

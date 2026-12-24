@@ -181,12 +181,16 @@ let songInFull = NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.29))
         #expect(bottom >= 1.04 * top, "\(bottom) at the bottom and \(top) at the top")
     }
 
-    @Test(arguments: [0.40, 0.60] as [Float])
-    func longTitlesStayInside(x: Float) throws {
+    /// The second title is about as wide as can be with its letters still full size, so that its near side, down
+    /// to the foot of the last one, spreads the most. It spreads more the further up the picture it is.
+    @Test(arguments: [0.40, 0.60] as [Float], [
+        (longTitle, 0.24), ("Slow Meridian Fog", 0.24), ("Slow Meridian Fog", 0.34),
+    ] as [(String, Float)])
+    func longTitlesStayInside(x: Float, title: (text: String, y: Float)) throws {
         var state = sung
-        state.songName.place = SIMD2(x, 0.24)
+        state.songName.place = SIMD2(x, title.y)
 
-        let (named, bare) = pictures(state, text: SceneSettings(title: longTitle), on: try Stage(),
+        let (named, bare) = pictures(state, text: SceneSettings(title: title.text), on: try Stage(),
                                      without: \.songName)
 
         // Any light counts, however faint.
