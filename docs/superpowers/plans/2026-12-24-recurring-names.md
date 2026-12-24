@@ -19,7 +19,7 @@
 - Drawing limits with 10 waves and both names in full: 6 ms at 1080p, 20 ms at 4K. Never weaken a threshold; report it.
 - Tests are silent and write only to temporary folders. British English in all text the user sees.
 - No new settings. The title's crossings and the closing credits do not change.
-- All implementing and reviewing agents run on `model: "sonnet"`; never Fable.
+- Each agent runs on Sonnet 5.6 or Opus 5.6, chosen by how hard its task is; never Fable.
 - Commit messages end with a `Co-Authored-By` line for the model that wrote the commit.
 
 ## Review Focus
@@ -148,7 +148,7 @@ struct LightShafts {
 - [ ] **Step 1: Write the failing tests.** `FrameState(artistName: NameShowing(level: 1, light: 1, place: SIMD2(0.5, 0.855)))`, no waves, unless said. "Letters" are pixels darker, and "light" pixels brighter, than in the same picture with `level: 0, light: 0`.
   - `artistIsASilhouette`: with artist and address there are two bands of letters, centred across to within 0.01. The upper is centred at 0.883 ± 0.015 up the picture and the lower at 0.795 ± 0.015. The sky just outside the letters is at least 0.15 brighter than the letters.
   - `lightStaysNearTheName`: columns beyond 0.45 of the width from the name's centre, and the whole picture on average, are under 0.05 brighter.
-  - `theWaterReflectsIt`: there is light between heights 0.25 and 0.45. With `songName.level = 1` and no title, that light is at most 0.15 of what it was.
+  - `theWaterReflectsIt`: there is light between heights 0.25 and 0.45. With a title and `songName.level = 1`, that light, measured against the same state with the artist name at level 0, is at most 0.15 of what it was; with no title it is not dimmed.
   - `oneOfTheTwoAlone`: only an artist, or only an address, gives one band, centred at 0.855 ± 0.015. With neither, the picture is the same as at level 0.
   - `longNamesStayInside`: 80 letters in both, at x 0.40 and 0.60: all letters between 0.1 and 0.9 across, and none wider than 0.7.
   - `everyScriptIsLit`, for "夜の海", "شب" and "🌊 Sea 🌙": there are letters and light.
@@ -200,7 +200,7 @@ colour = mix(colour, float3(0.008, 0.016, 0.06), letters * level * 0.96);
   - `smallLettersBendLess`: for an 80-letter title, over 60 frames, the top and bottom of the band move by no more than a quarter of the letters' height.
   - `inkDoesNotHideTheSong`: with the strongest drops of ink landing on it, half a second later the letters are still at least 0.08 brighter than the ink beside them, on average.
   - `blankSongShowsNothing`: the same picture as at level 0.
-  - `namesAreTheSameAfterAScrub`: a 60 s score with title, artist and address: at 31 s, a stage that went to 50 s and back equals one prepared there, and one that played from 25 s has the same picture above the horizon.
+  - `namesAreTheSameAfterAScrub`: a 120 s score with title, artist and address: at 31 s (artist name) and at 41 s (song name), a stage that went on to 50 s and back equals one prepared there, and one that played from 25 s has the same picture above the horizon.
   - `drawingIsFastEnough` also measures 10 waves with both names in full, against the same 6 ms and 20 ms.
 - [ ] **Step 2: Run them.** Expected: they fail.
 - [ ] **Step 3: Draw it** in `waterPicture`, after the title's reflection and before the ripples and ink. `place` is the point on the water, as there.
